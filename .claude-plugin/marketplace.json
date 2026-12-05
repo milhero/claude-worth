@@ -9,7 +9,7 @@
     {
       "name": "calm-statusline",
       "source": "./",
-      "description": "A calm status line for Claude Code: limits, context and cost per project."
+      "description": "A status line for Claude Code: limits, context and cost per project."
     }
   ]
 }

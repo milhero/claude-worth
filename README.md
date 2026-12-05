@@ -5,7 +5,7 @@
   <img alt="The status line: plan, model and effort, project value, weekly and model limits, five-hour window, context" src="docs/images/hero-light.png">
 </picture>
 
-A calm status line for Claude Code. It keeps your weekly limit, the model-specific weekly limit, the five-hour window and the context of the running session in view, and, if you like, what your work has cost per project.
+A status line for Claude Code. It keeps your weekly limit, the model-specific weekly limit, the five-hour window and the context of the running session in view, and, if you like, what your work has cost per project.
 
 `/usage` shows the same limits, but only when you ask. This keeps them on screen, so you notice the limit before you run into it.
 
