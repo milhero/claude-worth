@@ -1,37 +1,91 @@
-# claude-statusline
+# claude-worth
+
+What your work with Claude Code is worth, per project, against what your subscription really costs. And your limits, always in view in the status line.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/costs-dark.png">
+  <img alt="The cost report: API value, share, subscription and compute time per project, and how much work the subscription bought" src="docs/images/costs-light.png">
+</picture>
+
+Claude Code deletes its logs after 30 days, and `/usage` shows your limits only when you ask. claude-worth keeps an archive of every session, prices the work per project at API list prices, spreads your real subscription invoices over the days you worked, and keeps the weekly limit, the model-specific weekly limit, the five-hour window and the context on screen.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png">
   <img alt="The status line: plan, model and effort, project value, weekly and model limits, five-hour window, context" src="docs/images/hero-light.png">
 </picture>
 
-A status line for Claude Code. It keeps your weekly limit, the model-specific weekly limit, the five-hour window and the context of the running session in view, and, if you like, what your work has cost per project.
-
-`/usage` shows the same limits, but only when you ask. This keeps them on screen, so you notice the limit before you run into it.
-
 ## Install
 
 As a plugin, inside Claude Code:
 
 ```
-/plugin marketplace add milhero/claude-statusline
-/plugin install calm-statusline@milhero
-/calm-statusline:setup
+/plugin marketplace add milhero/claude-worth
+/plugin install worth@milhero
+/worth:setup
 ```
 
 Or from a clone:
 
 ```bash
-git clone https://github.com/milhero/claude-statusline.git
-cd claude-statusline
+git clone https://github.com/milhero/claude-worth.git
+cd claude-worth
 python3 install.py            # on Windows: py install.py; --dry-run and --help work too
 ```
 
 Both ways write one key, `statusLine`, into your Claude Code `settings.json` (a backup of the file is kept, its permissions stay) and add a `claude-costs` command to `~/.local/bin` (skip it with `--no-command`). An existing status line is only replaced with `--force`, and comes back when you uninstall.
 
-To remove it, run `python3 install.py --uninstall`, or as a plugin user ask `/calm-statusline:setup` to remove it before `/plugin uninstall calm-statusline@milhero`. Your data (archive, invoices, rules) stays in `~/.claude/claude-statusline/` until you delete that folder.
+To remove it, run `python3 install.py --uninstall`, or as a plugin user ask `/worth:setup` to remove it before `/plugin uninstall worth@milhero`. Your data (archive, invoices, rules) stays in `~/.claude/claude-statusline/` until you delete that folder.
 
 Needs Python 3.9 or newer, no packages. Works on Linux, macOS and Windows, with Claude Code 2.1.251 or newer.
+
+Coming from the plugin `calm-statusline` (the earlier name): `/plugin uninstall calm-statusline@milhero`, `/plugin marketplace update milhero`, `/plugin install worth@milhero`, then `/worth:setup` once. Your settings and data stay where they are.
+
+## Cost per project
+
+Optional. Turn it on in the setup, or with `"cost_tracking": true`.
+
+```
+2026-03-02  to  2026-05-29   (54 active days)
+
+Project           API value    Share  Subscription     Compute
+──────────────────────────────────────────────────────────────
+aurora            $3,418.20    61.7%       €142.60      64.3 h
+~ field-notes     $1,204.90    21.8%        €51.10           –
+website             $917.40    16.5%        €38.30      17.9 h
+──────────────────────────────────────────────────────────────
+Total             $5,540.50   100.0%       €232.00      82.2 h
+
+Subscription in this period €270.00, of which €38.00 unused (days without work).
+```
+
+**API value** is what the same work would have cost at API list prices, in dollars. **Subscription** is the part of the fee you actually paid that falls on the project, in the currency of your invoices. **Compute** is the time the model actually worked. Rows marked `~` are mostly estimated.
+
+How it measures:
+
+- Claude Code deletes its logs after 30 days by default. The tracker condenses them into an archive (one line per session) every few hours in the background, so nothing is lost and no system timer is needed.
+- Costs come from Claude Code's own cost lines, counted once per process. Sessions that were aborted before writing one are computed from their tokens.
+- A session belongs to the git repository it worked in: the working directory, edited files and paths in shell commands all count, weighted by output. Worktrees count towards their main repository. Rules can split a monorepo or merge repositories.
+- The subscription fee is spread day by day from your real invoices. Days without work stay visible as unused.
+- The time before the archive can be estimated from your own commits in the git history. The estimate is frozen once, so later measurements do not rewrite the past.
+- A self-check verifies that the numbers add up and warns if Claude Code's log format changes.
+
+The easiest way to set it up is `/worth:cost-setup`: Claude takes stock (projects, logs, invoices, history), proposes rules where detection is not enough, helps you enter your invoices, and then questions the result with you. It only writes the settings files; all numbers come from the code.
+
+From the terminal, `claude-costs` (or `/worth:costs` inside Claude Code):
+
+| Command | Shows |
+| --- | --- |
+| `claude-costs` | The table per project |
+| `claude-costs --period 2026-09` | One month, also `2026` or `2026-09-05` |
+| `claude-costs --project aurora` | One project |
+| `claude-costs --by-source` | Measured against estimated |
+| `claude-costs --formula` | How it is computed, with the rates used |
+| `claude-costs --compare` | How long the same work would take on other plans |
+| `claude-costs --check` | The self-check |
+| `claude-costs --history` | Totals day by day |
+| `claude-costs --discover` | Fact-finding as JSON, used by the setup |
+
+Files, all in `~/.claude/claude-statusline/`: `cost-rules.json` (rules), `invoices.json` (invoices), `other-machines.json` (work done on other machines), `cost-summary.json` (the result, for anything else that wants to read it).
 
 ## How it looks
 
@@ -88,53 +142,6 @@ Weekly limit, five-hour window, context, model, effort and session cost come fro
 The model-specific weekly limit is not in there. It comes from an undocumented endpoint on `api.anthropic.com`, called with your existing Claude Code login. So does the plan name, because the one stored at login goes stale after a plan change. Both requests run in a detached background process at most every `cache_seconds` (the plan at most hourly); the line never waits for the network. If the server says it gets too many requests, the lookups pause for as long as it asks, and longer each time it repeats. If they fail, exactly these values are missing and everything else stays. With `"live_lookup": false` nothing goes over the network.
 
 Ultracode cannot be detected from outside: it reports itself as `xhigh`. Labelling it anyway would be a claim, not a measurement, which is why it is a setting.
-
-## Cost per project
-
-Optional. Turn it on in the setup, or with `"cost_tracking": true`.
-
-```
-2026-03-02  to  2026-05-29   (54 active days)
-
-Project           API value    Share  Subscription     Compute
-──────────────────────────────────────────────────────────────
-aurora            $3,418.20    61.7%       €142.60      64.3 h
-~ field-notes     $1,204.90    21.8%        €51.10           –
-website             $917.40    16.5%        €38.30      17.9 h
-──────────────────────────────────────────────────────────────
-Total             $5,540.50   100.0%       €232.00      82.2 h
-
-Subscription in this period €270.00, of which €38.00 unused (days without work).
-```
-
-**API value** is what the same work would have cost at API list prices, in dollars. **Subscription** is the part of the fee you actually paid that falls on the project, in the currency of your invoices. **Compute** is the time the model actually worked. Rows marked `~` are mostly estimated.
-
-How it measures:
-
-- Claude Code deletes its logs after 30 days by default. The tracker condenses them into an archive (one line per session) every few hours in the background, so nothing is lost and no system timer is needed.
-- Costs come from Claude Code's own cost lines, counted once per process. Sessions that were aborted before writing one are computed from their tokens.
-- A session belongs to the git repository it worked in: the working directory, edited files and paths in shell commands all count, weighted by output. Worktrees count towards their main repository. Rules can split a monorepo or merge repositories.
-- The subscription fee is spread day by day from your real invoices. Days without work stay visible as unused.
-- The time before the archive can be estimated from your own commits in the git history. The estimate is frozen once, so later measurements do not rewrite the past.
-- A self-check verifies that the numbers add up and warns if Claude Code's log format changes.
-
-The easiest way to set it up is `/calm-statusline:cost-setup`: Claude takes stock (projects, logs, invoices, history), proposes rules where detection is not enough, helps you enter your invoices, and then questions the result with you. It only writes the settings files; all numbers come from the code.
-
-From the terminal, `claude-costs` (or `/calm-statusline:costs` inside Claude Code):
-
-| Command | Shows |
-| --- | --- |
-| `claude-costs` | The table per project |
-| `claude-costs --period 2026-09` | One month, also `2026` or `2026-09-05` |
-| `claude-costs --project aurora` | One project |
-| `claude-costs --by-source` | Measured against estimated |
-| `claude-costs --formula` | How it is computed, with the rates used |
-| `claude-costs --compare` | How long the same work would take on other plans |
-| `claude-costs --check` | The self-check |
-| `claude-costs --history` | Totals day by day |
-| `claude-costs --discover` | Fact-finding as JSON, used by the setup |
-
-Files, all in `~/.claude/claude-statusline/`: `cost-rules.json` (rules), `invoices.json` (invoices), `other-machines.json` (work done on other machines), `cost-summary.json` (the result, for anything else that wants to read it).
 
 ## Troubleshooting
 

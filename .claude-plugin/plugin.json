@@ -1,20 +1,21 @@
 {
-  "name": "calm-statusline",
-  "displayName": "Calm Statusline",
-  "version": "1.0.2",
-  "description": "A status line for Claude Code: weekly, model and five-hour limits, context and cost per project, always visible.",
+  "name": "worth",
+  "displayName": "claude-worth",
+  "version": "1.1.0",
+  "description": "What your Claude Code work is worth: cost per project against your subscription, and weekly, model and five-hour limits always visible in the status line.",
   "author": {
     "name": "milhero",
     "url": "https://github.com/milhero"
   },
-  "homepage": "https://github.com/milhero/claude-statusline",
-  "repository": "https://github.com/milhero/claude-statusline",
+  "homepage": "https://github.com/milhero/claude-worth",
+  "repository": "https://github.com/milhero/claude-worth",
   "license": "GPL-3.0-only",
   "keywords": [
     "statusline",
     "usage",
     "limits",
     "cost",
+    "cost-tracking",
     "subscription"
   ],
   "icon": ".claude-plugin/icon.png"

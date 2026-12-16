@@ -267,7 +267,7 @@ def diagnose(env=None):
     """Check the sources one by one. Never prints the token."""
     cfg = load_config(env)
     d = DIAG[cfg["_lang"]]
-    lines = ["claude-statusline " + VERSION, "Python {}.{}.{}".format(*sys.version_info[:3]),
+    lines = ["claude-worth " + VERSION, "Python {}.{}.{}".format(*sys.version_info[:3]),
              "{}: {}".format(d["data"], paths.data_dir(env))]
     cp = config.default_path(env)
     lines.append("{}: {} ({})".format(d["settings"], cp,

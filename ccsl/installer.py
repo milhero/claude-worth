@@ -1,4 +1,4 @@
-"""Setting up and removing claude-statusline.
+"""Setting up and removing claude-worth.
 
 Used by install.py (clone and run) and by the plugin's setup skill. Before
 settings.json is touched, a backup is made, and only the statusLine key is
@@ -26,7 +26,7 @@ MARK = "claude-statusline"
 COMMAND = "claude-costs"
 
 LAUNCHER = r'''#!/usr/bin/env python3
-# claude-statusline launcher, written by its setup.
+# claude-worth launcher, written by its setup.
 # It finds the installed code, so plugin updates never break the status line.
 import json
 import os
@@ -60,10 +60,12 @@ def find():
     except Exception:
         info = {}
     if info.get("mode") == "plugin":
-        found = [p for p in claude_dir().glob("plugins/cache/*/calm-statusline/*/statusline.py")
-                 if not (p.parent / ".orphaned_at").exists()]
-        if found:
-            return max(found, key=version_key).parent
+        # The plugin is called "worth"; before 1.1.0 it was "calm-statusline".
+        for name in ("worth", "calm-statusline"):
+            found = [p for p in claude_dir().glob("plugins/cache/*/" + name + "/*/statusline.py")
+                     if not (p.parent / ".orphaned_at").exists()]
+            if found:
+                return max(found, key=version_key).parent
     code = info.get("code")
     if code and (Path(code) / "statusline.py").exists():
         return Path(code)
@@ -77,7 +79,7 @@ def main():
         if what == "statusline":
             print("")
             return 0
-        print("claude-statusline: code not found, please run the setup again", file=sys.stderr)
+        print("claude-worth: code not found, please run the setup again", file=sys.stderr)
         return 1
     os.environ.setdefault("CLAUDE_CONFIG_DIR", str(claude_dir()))
     script = code / ("statusline.py" if what == "statusline" else "claude_costs.py")

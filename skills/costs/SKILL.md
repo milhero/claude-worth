@@ -1,9 +1,9 @@
 ---
 name: costs
-description: Show what the work with Claude Code cost per project (API list value and share of the subscription), from claude-statusline's cost tracker. Use when the user asks about costs per project, usage value, or the cost report.
+description: Show what the work with Claude Code cost per project (API list value and share of the subscription), from claude-worth's cost tracker. Use when the user asks about costs per project, usage value, or the cost report.
 ---
 
-Show the cost report of claude-statusline and explain it briefly.
+Show the cost report of claude-worth and explain it briefly.
 
 Find Python as in the setup (`python3`, `python`, or `py -3`) and run, from any directory:
 
@@ -24,7 +24,7 @@ Translate it into the arguments below; never pass the user's words through as th
 | `--check` | the self-check |
 | `--history` | totals day by day |
 
-Show the output as it is (it is already formatted), then add at most three sentences: the main takeaway, and anything the output flags (failed checks, a high "Unassigned" share, missing invoices). If the archive is empty or the tracker was never set up, suggest `/calm-statusline:cost-setup`.
+Show the output as it is (it is already formatted), then add at most three sentences: the main takeaway, and anything the output flags (failed checks, a high "Unassigned" share, missing invoices). If the archive is empty or the tracker was never set up, suggest `/worth:cost-setup`.
 
 Read the numbers correctly:
 - "API value" is what the same work would have cost at API list prices, in dollars. It is not what the user paid.

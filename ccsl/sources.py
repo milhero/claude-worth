@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from . import i18n, paths
 from .model import Gauge, Status
 
-VERSION = "1.0.2"
+VERSION = "1.1.0"
 
 # rate_limit_tier as Claude Code and the API name it -> (display, tier).
 # It only says how big a Max plan is. The plan itself comes from the
@@ -432,7 +432,7 @@ def _fetch(url, token, timeout):
             "Authorization": "Bearer " + token,
             "anthropic-beta": "oauth-2025-04-20",
             "Accept": "application/json",
-            "User-Agent": "claude-statusline/" + VERSION,
+            "User-Agent": "claude-worth/" + VERSION,
         },
     )
     with urllib.request.urlopen(request, timeout=timeout) as answer:

@@ -1,10 +1,10 @@
 ---
 name: cost-setup
-description: Guided setup of claude-statusline's cost tracker - finds projects, subscription invoices and older history, fills the configuration with the user, then checks the result critically. Use when the user wants to set up, complete or audit their cost per project.
+description: Guided setup of claude-worth's cost tracker - finds projects, subscription invoices and older history, fills the configuration with the user, then checks the result critically. Use when the user wants to set up, complete or audit their cost per project.
 disable-model-invocation: true
 ---
 
-Help the user set up the cost tracker of claude-statusline so that the cost per project is complete and correct. You find and propose; the user decides; the Python code computes. Never invent numbers, never compute totals yourself.
+Help the user set up the cost tracker of claude-worth so that the cost per project is complete and correct. You find and propose; the user decides; the Python code computes. Never invent numbers, never compute totals yourself.
 
 Python: as in the setup (`python3`, `python` or `py -3`). Below, `costs` means `<python> "${CLAUDE_PLUGIN_ROOT}/claude_costs.py"`.
 

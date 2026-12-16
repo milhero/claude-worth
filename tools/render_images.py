@@ -17,7 +17,7 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from ccsl import config, draw, i18n, themes  # noqa: E402
+from ccsl import config, draw, i18n, report, themes  # noqa: E402
 from ccsl.model import Gauge, Status  # noqa: E402
 
 OUT = ROOT / "docs" / "images"
@@ -153,7 +153,32 @@ def tiers(light):
     return [["        ".join(line)]]
 
 
+def costs(light):
+    """The cost report on invented projects, as `claude-costs` prints it."""
+    projects = [
+        ("aurora", 14820.50, 372.10, 212.4),
+        ("billing-api", 6210.80, 155.90, 96.1),
+        ("mobile-app", 3980.20, 99.95, 61.7),
+        ("website", 1720.40, 43.20, 24.9),
+        ("dotfiles", 1190.00, 29.85, 15.2),
+    ]
+    total = sum(api for _, api, _, _ in projects)
+    result = {
+        "period": {"requested": ["2026-09-01", "2026-12-15"], "active_days": 94},
+        "projects": [{"name": name, "api_usd": api, "share": api / total, "sub_share": sub,
+                      "compute_h": hours, "measured_usd": api}
+                     for name, api, sub, hours in projects],
+        "api_usd_total": total,
+        "compute_total": sum(hours for _, _, _, hours in projects),
+        "subscription": {"paid": 760.00, "assigned": sum(sub for _, _, sub, _ in projects),
+                         "unused": 59.00},
+    }
+    result["leverage"] = round(total / result["subscription"]["assigned"], 1)  # as attribution.evaluate
+    return [report.table(result, width=100, color=True, currency="EUR").split("\n")]
+
+
 if __name__ == "__main__":
+    render(costs, "costs", 120)
     render(hero, "hero", 108)
     render(layouts, "layouts", 108)
     render(tiers, "tiers", 44)

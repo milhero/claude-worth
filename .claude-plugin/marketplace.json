@@ -7,9 +7,9 @@
   },
   "plugins": [
     {
-      "name": "calm-statusline",
+      "name": "worth",
       "source": "./",
-      "description": "A status line for Claude Code: limits, context and cost per project."
+      "description": "What your Claude Code work is worth: cost per project and limits in the status line."
     }
   ]
 }

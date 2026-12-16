@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Set up claude-statusline for Claude Code.
+"""Set up claude-worth for Claude Code.
 
     python3 install.py                 set up with defaults
     python3 install.py --dry-run       show what would change, change nothing
@@ -17,7 +17,7 @@ from ccsl import config, installer, sources  # noqa: E402
 
 def parse(argv):
     p = argparse.ArgumentParser(prog="install.py",
-                                description="Set up claude-statusline for Claude Code.")
+                                description="Set up claude-worth for Claude Code.")
     p.add_argument("--dry-run", action="store_true", help="show what would change, change nothing")
     p.add_argument("--uninstall", action="store_true",
                    help="remove the status line, launcher and command (data stays)")
@@ -30,7 +30,7 @@ def parse(argv):
                    help="do not create the claude-costs command in ~/.local/bin")
     p.add_argument("--mode", choices=("repo", "plugin"), default="repo",
                    help=argparse.SUPPRESS)
-    p.add_argument("--version", action="version", version="claude-statusline " + sources.VERSION)
+    p.add_argument("--version", action="version", version="claude-worth " + sources.VERSION)
     return p.parse_args(argv)
 
 

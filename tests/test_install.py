@@ -114,10 +114,26 @@ class TestInstaller(Sandbox):
                              capture_output=True, text=True, timeout=60)
         self.assertEqual((out.returncode, out.stderr), (0, ""))
 
+    def test_launcher_finds_the_plugin_under_its_new_name_before_the_old_one(self):
+        self.install(mode="plugin")
+        for name, version in (("calm-statusline", "1.0.2"), ("worth", "1.1.0")):
+            folder = self.claude / "plugins" / "cache" / "milhero" / name / version
+            folder.mkdir(parents=True)
+            (folder / "statusline.py").write_text(
+                "print('{} {}')\n".format(name, version), encoding="utf-8")
+        out = subprocess.run([sys.executable, str(paths.data_file("run.py")), "statusline"],
+                             capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.stdout.strip(), "worth 1.1.0")
+        # Only the old plugin left: the line keeps working until the next setup.
+        (self.claude / "plugins" / "cache" / "milhero" / "worth" / "1.1.0" / ".orphaned_at").write_text("x", encoding="utf-8")
+        out = subprocess.run([sys.executable, str(paths.data_file("run.py")), "statusline"],
+                             capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.stdout.strip(), "calm-statusline 1.0.2")
+
     def test_launcher_prefers_the_newest_plugin_version(self):
         self.install(mode="plugin")
         for version in ("1.0.0", "1.10.0", "1.9.2"):
-            folder = self.claude / "plugins" / "cache" / "milhero" / "calm-statusline" / version
+            folder = self.claude / "plugins" / "cache" / "milhero" / "worth" / version
             folder.mkdir(parents=True)
             (folder / "statusline.py").write_text(
                 "print('version {}')\n".format(version), encoding="utf-8")
@@ -125,7 +141,7 @@ class TestInstaller(Sandbox):
                              capture_output=True, text=True, timeout=60)
         self.assertEqual(out.stdout.strip(), "version 1.10.0")
         # A version Claude Code marked for removal is passed over.
-        newest = self.claude / "plugins" / "cache" / "milhero" / "calm-statusline" / "1.10.0"
+        newest = self.claude / "plugins" / "cache" / "milhero" / "worth" / "1.10.0"
         (newest / ".orphaned_at").write_text("x", encoding="utf-8")
         out = subprocess.run([sys.executable, str(paths.data_file("run.py")), "statusline"],
                              capture_output=True, text=True, timeout=60)

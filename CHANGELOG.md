@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.0
+
+- New name: claude-worth, because the cost per project is what sets it apart. The plugin is now `worth` (`/plugin install worth@milhero`, `/worth:setup`, `/worth:costs`, `/worth:cost-setup`). Coming from `calm-statusline`: uninstall it, `/plugin marketplace update milhero`, install `worth@milhero` and run `/worth:setup` once. Settings and data stay in `~/.claude/claude-statusline/`, and the launcher finds the code under either name.
+- The README starts with the cost report, rendered from the code like the other images.
+
 ## 1.0.2
 
 - macOS with an own `CLAUDE_CONFIG_DIR`: the login is found again. Claude Code names its keychain entry after the config folder in that case, the status line asked for the default entry and got neither plan nor limits from the server.

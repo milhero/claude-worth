@@ -57,9 +57,9 @@ i18n.add({
     "rep_compute_note": ("Compute: how long the model actually worked.",
                          "Rechenzeit: wie lange das Modell tatsächlich gerechnet hat."),
     "rep_no_invoices": ("No invoices yet, so no subscription share. Add them with "
-                        "/calm-statusline:cost-setup or in {path}.",
+                        "/worth:cost-setup or in {path}.",
                         "Noch keine Rechnungen, deshalb kein Abo-Anteil. Eintragen mit "
-                        "/calm-statusline:cost-setup oder in {path}."),
+                        "/worth:cost-setup oder in {path}."),
     "src_title": ("Where the numbers come from", "Woher die Zahlen kommen"),
     "src_measured": ("measured", "gemessen"),
     "src_estimated": ("estimated", "geschätzt"),
