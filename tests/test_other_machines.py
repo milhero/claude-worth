@@ -52,12 +52,12 @@ class FakeSsh:
     def __init__(self, home, code=None):
         self.home, self.code, self.calls = home, code, []
 
-    def __call__(self, args, input=None, **kw):
-        self.calls.append(args)
+    def __call__(self, args, **kw):
+        self.calls.append((args, kw))
         if self.code is not None:
             return subprocess.CompletedProcess(args, self.code)
         command = args[-1].replace("python3", shlex.quote(sys.executable), 1)
-        return subprocess.run(command, shell=True, cwd=self.home, input=input,
+        return subprocess.run(command, shell=True, cwd=self.home,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -79,9 +79,12 @@ class TestShare(unittest.TestCase):
         self.file.write_text(json.dumps([pc, old]), encoding="utf-8")
         ssh = FakeSsh(self.home)
         self.assertTrue(other_machines.share(self.CFG, self.RECORDS, shares, run=ssh))
-        self.assertIn("BatchMode=yes", ssh.calls[0])
-        self.assertIn("me@server", ssh.calls[0])
-        self.assertNotIn('"', ssh.calls[0][-1])
+        args, kw = ssh.calls[0]
+        self.assertIn("BatchMode=yes", args)
+        self.assertIn("me@server", args)
+        self.assertNotIn('"', args[-1])
+        # Windows ssh hangs on piped output and loses the end of piped input.
+        self.assertEqual({kw.get(k) for k in ("stdin", "stdout", "stderr")}, {subprocess.DEVNULL})
         content = json.loads(self.file.read_text(encoding="utf-8"))
         self.assertEqual(content[0], pc)
         self.assertEqual([(e["project"], e["source"]) for e in content[1:]], [("pcn", "Mac")])

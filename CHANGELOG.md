@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Work in the Claude desktop app is archived too. The app runs no status line, so the archive only grew when the terminal was used, and app sessions were lost after 30 days. The setup now adds a `Stop` hook that starts the background update; uninstalling removes it. Run the setup once more to get it.
-- Work on a second machine reaches the report on the first by itself. With `share_ssh` and `share_as` in `config.json`, each background update sends this machine's tokens per project and model over ssh; the other machine merges them into its `other-machines.json` with its own Python, replacing only entries of the same source. A file it cannot read stays as it was.
+- Work on a second machine reaches the report on the first by itself. With `share_ssh` and `share_as` in `config.json`, each background update sends this machine's tokens per project and model over ssh (in the command line, so it also works from Windows); the other machine merges them into its `other-machines.json` with its own Python, replacing only entries of the same source. A file it cannot read stays as it was.
 
 ## 1.1.0
 

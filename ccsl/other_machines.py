@@ -105,11 +105,12 @@ def export(records, source, shares):
 
 
 # Runs on the other machine: merges this machine's entries into its file.
-# Everything arrives on stdin and nothing comes back but the exit code;
-# Windows ssh can hang when its output is read through a pipe.
+# Everything travels in the command line and only the exit code comes back:
+# Windows ssh hangs when its output is read through a pipe, and does not
+# pass on the end of piped input.
 REMOTE_MERGE = """
-import json, os, sys
-d = json.load(sys.stdin)
+import base64, json, os, sys, zlib
+d = json.loads(zlib.decompress(base64.b64decode(sys.argv[2])))
 p = os.path.expanduser(d["path"])
 try:
     with open(p, encoding="utf-8-sig") as f:
@@ -131,11 +132,18 @@ os.replace(t, p)
 """
 
 
-def remote_command():
+# Windows allows 32767 characters per command line.
+MAX_COMMAND = 30000
+
+
+def remote_command(payload):
     """A command line without double quotes, so Windows passes it on unchanged."""
     import base64
+    import zlib
     code = base64.b64encode(REMOTE_MERGE.encode("utf-8")).decode("ascii")
-    return "python3 -c 'import base64,sys;exec(base64.b64decode(sys.argv[1]))' " + code
+    data = base64.b64encode(zlib.compress(payload.encode("utf-8"), 9)).decode("ascii")
+    return "python3 -c 'import base64,sys;exec(base64.b64decode(sys.argv[1]))' {} {}".format(
+        code, data)
 
 
 def share(cfg, records, shares, run=None):
@@ -155,8 +163,11 @@ def share(cfg, records, shares, run=None):
     payload = json.dumps({
         "path": cfg.get("share_path") or ".claude/claude-statusline/other-machines.json",
         "source": source, "entries": export(records, source, shares)}, ensure_ascii=True)
+    command = remote_command(payload)
+    if len(command) > MAX_COMMAND:
+        return False
     run = run or subprocess.run
-    done = run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", target, remote_command()],
-               input=payload.encode("ascii"), stdout=subprocess.DEVNULL,
+    done = run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", target, command],
+               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                stderr=subprocess.DEVNULL, timeout=120)
     return done.returncode == 0
