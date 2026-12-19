@@ -48,6 +48,10 @@ DEFAULTS = {
     "backfill_measure": "lines",
     "project_roots": [],
     "git_author_emails": [],
+    # Send this machine's work to the report on another one (over ssh)
+    "share_ssh": "",
+    "share_as": "",
+    "share_path": ".claude/claude-statusline/other-machines.json",
 }
 
 TRUE = ("1", "true", "yes", "on")

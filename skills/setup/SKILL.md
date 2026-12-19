@@ -4,7 +4,7 @@ description: Set up, change or remove the claude-worth status line (layout, lang
 disable-model-invocation: true
 ---
 
-Set up claude-worth for this user. A plugin cannot register a status line by itself, so this writes the `statusLine` entry in the user's Claude Code settings through the bundled installer. It keeps a backup and touches nothing else in that file.
+Set up claude-worth for this user. A plugin cannot register a status line by itself, so this writes the `statusLine` entry and one `Stop` hook in the user's Claude Code settings through the bundled installer. The hook keeps the cost archive growing in the desktop app, where no status line runs. It keeps a backup and touches nothing else in that file.
 
 1. Find a Python 3.9+ interpreter: try `python3 --version`, then `python --version`, then `py -3 --version` (Windows). If none works, tell the user Python 3.9 or newer is needed (python.org, or `xcode-select --install` on macOS) and stop.
 

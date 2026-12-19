@@ -32,7 +32,7 @@ cd claude-worth
 python3 install.py            # on Windows: py install.py; --dry-run and --help work too
 ```
 
-Both ways write one key, `statusLine`, into your Claude Code `settings.json` (a backup of the file is kept, its permissions stay) and add a `claude-costs` command to `~/.local/bin` (skip it with `--no-command`). An existing status line is only replaced with `--force`, and comes back when you uninstall.
+Both ways write the `statusLine` key and one `Stop` hook into your Claude Code `settings.json` (a backup of the file is kept, its permissions stay). The hook keeps the cost archive growing where no status line runs, as in the Claude desktop app; it only starts the background update and returns at once and add a `claude-costs` command to `~/.local/bin` (skip it with `--no-command`). An existing status line is only replaced with `--force`, and comes back when you uninstall.
 
 To remove it, run `python3 install.py --uninstall`, or as a plugin user ask `/worth:setup` to remove it before `/plugin uninstall worth@milhero`. Your data (archive, invoices, rules) stays in `~/.claude/claude-statusline/` until you delete that folder.
 
@@ -62,7 +62,7 @@ Subscription in this period €270.00, of which €38.00 unused (days without wo
 
 How it measures:
 
-- Claude Code deletes its logs after 30 days by default. The tracker condenses them into an archive (one line per session) every few hours in the background, so nothing is lost and no system timer is needed.
+- Claude Code deletes its logs after 30 days by default. The tracker condenses them into an archive (one line per session) every few hours in the background, so nothing is lost and no system timer is needed. The status line starts that update in the terminal, the hook in the desktop app, where no status line runs.
 - Costs come from Claude Code's own cost lines, counted once per process. Sessions that were aborted before writing one are computed from their tokens.
 - A session belongs to the git repository it worked in: the working directory, edited files and paths in shell commands all count, weighted by output. Worktrees count towards their main repository. Rules can split a monorepo or merge repositories.
 - The subscription fee is spread day by day from your real invoices. Days without work stay visible as unused.
@@ -84,6 +84,8 @@ From the terminal, `claude-costs` (or `/worth:costs` inside Claude Code):
 | `claude-costs --check` | The self-check |
 | `claude-costs --history` | Totals day by day |
 | `claude-costs --discover` | Fact-finding as JSON, used by the setup |
+
+Working on several machines: set `"share_ssh": "you@server"` and `"share_as": "Laptop"` in `config.json` on the other machine. Each background update there then writes its work per project into `other-machines.json` on the server over ssh (key login, no prompt), replacing only its own entries. `claude-costs --collect` does it at once and says whether it worked.
 
 Files, all in `~/.claude/claude-statusline/`: `cost-rules.json` (rules), `invoices.json` (invoices), `other-machines.json` (work done on other machines), `cost-summary.json` (the result, for anything else that wants to read it).
 

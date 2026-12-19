@@ -46,6 +46,33 @@ class TestInstaller(Sandbox):
         self.uninstall()
         self.assertEqual(self.settings()["statusLine"], foreign)
 
+    def test_a_stop_hook_collects_in_the_background_also_where_no_status_line_runs(self):
+        foreign = {"hooks": [{"type": "command", "command": "mine.sh"}]}
+        paths.settings_file().write_text(json.dumps({"hooks": {"Stop": [foreign]}}),
+                                         encoding="utf-8")
+        self.install()
+        self.install()                       # a second run adds no second hook
+        stop = self.settings()["hooks"]["Stop"]
+        ours = [h for group in stop for h in group["hooks"] if "run.py" in h["command"]]
+        self.assertEqual(len(ours), 1)
+        self.assertTrue(ours[0]["command"].endswith("statusline --background"))
+        self.assertIn(foreign, stop)
+        self.uninstall()
+        self.assertEqual(self.settings()["hooks"]["Stop"], [foreign])
+
+    def test_uninstall_leaves_no_empty_hooks_behind(self):
+        self.install()
+        self.uninstall()
+        self.assertNotIn("hooks", self.settings())
+
+    def test_background_mode_only_starts_the_detached_refresh(self):
+        import statusline
+        with mock.patch.object(statusline.refresh, "spawn") as spawn, \
+                mock.patch.object(statusline, "read_input") as read:
+            self.assertEqual(statusline.main(["--background"]), 0)
+        spawn.assert_called_once()
+        read.assert_not_called()
+
     def test_padding_and_refresh_interval_are_kept(self):
         paths.settings_file().write_text(json.dumps({"statusLine": {
             "type": "command", "command": "x", "padding": 2, "refreshInterval": 30}}),

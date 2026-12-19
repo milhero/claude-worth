@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -46,6 +47,19 @@ class TestCli(Sandbox):
     @staticmethod
     def iso(when):
         return when.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+    def test_background_update_and_collect_send_this_machine_to_the_server(self):
+        from ccsl import config, other_machines
+        config.save({"share_ssh": "me@server", "share_as": "Mac"})
+        with mock.patch.object(other_machines, "share", return_value=True) as share:
+            report_cli.collect_and_summarize()
+            with contextlib.redirect_stdout(io.StringIO()):
+                report_cli.main(["--collect"])
+        self.assertEqual(share.call_count, 2)
+        cfg, records, shares = share.call_args[0]
+        self.assertEqual(cfg["share_as"], "Mac")
+        self.assertTrue(records)
+        self.assertEqual(shares(records[0]), {"aurora": 1.0})
 
     def test_table_writes_the_summary(self):
         code, out, _ = run_cli("--measured-only")

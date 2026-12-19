@@ -332,6 +332,11 @@ def main(argv):
                                  seconds=limit)
         refresh.collect_if_due(cfg)
         return 0
+    if "--background" in argv:
+        # A hook calls this where no status line runs, as in the desktop app:
+        # start the refresh detached and return at once.
+        refresh.spawn(sys.executable, Path(__file__).resolve())
+        return 0
     if "--demo" in argv:
         return demo()
     if "--colors" in argv:

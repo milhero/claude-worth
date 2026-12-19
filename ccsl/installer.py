@@ -1,8 +1,10 @@
 """Setting up and removing claude-worth.
 
 Used by install.py (clone and run) and by the plugin's setup skill. Before
-settings.json is touched, a backup is made, and only the statusLine key is
-written; everything else in the file stays as it is.
+settings.json is touched, a backup is made, and only the statusLine key and
+one Stop hook are written; everything else in the file stays as it is. The
+hook keeps the cost archive growing where no status line runs, as in the
+desktop app.
 
 The status line command points to a small launcher in the data folder,
 never into the code itself. A plugin's code lives in a folder per version
@@ -190,6 +192,42 @@ def is_ours(entry, env=None):
     return posix(launcher_path(env)) in posix(str(entry.get("command", "")))
 
 
+HOOK_EVENT = "Stop"
+
+
+def hook_command(python, env=None, windows=None):
+    """The Stop hook: the archive also grows where no status line runs."""
+    return statusline_command(python, env, windows) + " --background"
+
+
+def without_our_hooks(data, env=None):
+    """settings data without our Stop hook; empty groups and keys go too."""
+    hooks = data.get("hooks")
+    if not isinstance(hooks, dict) or not isinstance(hooks.get(HOOK_EVENT), list):
+        return data
+    groups = []
+    for group in hooks[HOOK_EVENT]:
+        if isinstance(group, dict) and isinstance(group.get("hooks"), list):
+            kept = [h for h in group["hooks"] if not is_ours(h, env)]
+            if not kept:
+                continue
+            group = dict(group, hooks=kept)
+        groups.append(group)
+    if groups:
+        hooks[HOOK_EVENT] = groups
+    else:
+        hooks.pop(HOOK_EVENT)
+    if not hooks:
+        data.pop("hooks")
+    return data
+
+
+def has_our_hook(data, env=None):
+    groups = (data.get("hooks") or {}).get(HOOK_EVENT) if isinstance(data.get("hooks"), dict) else None
+    return any(is_ours(h, env) for g in groups or [] if isinstance(g, dict)
+               for h in g.get("hooks") or [])
+
+
 def bin_dir():
     return paths.home() / ".local" / "bin"
 
@@ -281,6 +319,17 @@ def install(code_dir, python=None, mode="repo", force=False, commands=True,
                 settings, " (backup: {})".format(saved.name) if saved else "")
         plan.add("Status line in {}".format(settings), write_statusline)
 
+    def write_hook():
+        data = without_our_hooks(read_settings(settings), env)
+        if not replace:                      # otherwise the status line step kept one
+            backup(settings)
+        hooks = data.setdefault("hooks", {})
+        hooks.setdefault(HOOK_EVENT, []).append(
+            {"hooks": [{"type": "command", "command": hook_command(python, env)}]})
+        write_settings(settings, data)
+        return "Hook in {}: the archive also grows in the desktop app".format(settings)
+    plan.add("Hook in {}".format(settings), write_hook)
+
     if commands:
         folder = bin_dir()
         files = _command_files(folder)
@@ -338,6 +387,11 @@ def uninstall(settings=None, env=None):
                 "Earlier status line restored" if earlier is not None else "Status line removed",
                 settings, " (backup: {})".format(saved.name) if saved else "")
         plan.add("Remove the status line from {}".format(settings), remove_statusline)
+    if has_our_hook(current, env):
+        def remove_hook():
+            write_settings(settings, without_our_hooks(read_settings(settings), env))
+            return "Hook removed from {}".format(settings)
+        plan.add("Remove the hook from {}".format(settings), remove_hook)
     for target, _ in _command_files(bin_dir()):
         if target.exists() and MARK in target.read_text(encoding="utf-8", errors="replace"):
             plan.add("Remove {}".format(target), lambda t=target: t.unlink() and None)

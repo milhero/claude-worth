@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Work in the Claude desktop app is archived too. The app runs no status line, so the archive only grew when the terminal was used, and app sessions were lost after 30 days. The setup now adds a `Stop` hook that starts the background update; uninstalling removes it. Run the setup once more to get it.
+- Work on a second machine reaches the report on the first by itself. With `share_ssh` and `share_as` in `config.json`, each background update sends this machine's tokens per project and model to `other-machines.json` on the other one over ssh. The file there is read first and only written when that worked; entries of other machines stay.
+
 ## 1.1.0
 
 - New name: claude-worth, because the cost per project is what sets it apart. The plugin is now `worth` (`/plugin install worth@milhero`, `/worth:setup`, `/worth:costs`, `/worth:cost-setup`). Coming from `calm-statusline`: uninstall it, `/plugin marketplace update milhero`, install `worth@milhero` and run `/worth:setup` once. Settings and data stay in `~/.claude/claude-statusline/`, and the launcher finds the code under either name.

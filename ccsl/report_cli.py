@@ -30,6 +30,9 @@ i18n.add({
                   "Das Archiv ist leer. Gibt es Protokolle unter {path}?"),
     "cli_collected": ("Archive: {total} sessions, {new} new.",
                       "Archiv: {total} Sitzungen, davon {new} neu."),
+    "cli_shared": ("Sent to the report on {target}.", "An den Bericht auf {target} übergeben."),
+    "cli_share_failed": ("Could not send to {target}; the file there stays as it was.",
+                         "Übergabe an {target} hat nicht geklappt; die Datei dort bleibt, wie sie war."),
     "cli_busy": ("Another run is updating the archive right now.",
                  "Ein anderer Lauf schreibt gerade das Archiv fort."),
     "cli_no_project": ("No project contains \"{name}\". Present: {names}",
@@ -194,6 +197,15 @@ def collect(cfg=None, env=None):
                            state=archive.state_path(env))
 
 
+def share(run):
+    """Hand this machine's work to the report on another one, if set up."""
+    try:
+        return other_machines.share(
+            run.cfg, run.records, lambda rec: attribution.session_shares(rec, run.ctx))
+    except Exception:
+        return False
+
+
 def collect_and_summarize(env=None):
     """What the status line's background process runs every few hours."""
     cfg = config.load(env=env)
@@ -208,6 +220,7 @@ def collect_and_summarize(env=None):
             other_machines.read(other_machines.default_path(env)),
             archive.derive_prices(run.records))
         run.write_summary(result)
+        share(run)
 
 
 def main(argv=None, env=None):
@@ -239,6 +252,9 @@ def main(argv=None, env=None):
         else:
             print(i18n.t("cli_collected", lang, total=collected.get("total", 0),
                          new=collected.get("new", 0)))
+            if cfg.get("share_ssh"):
+                print(i18n.t("cli_shared" if share(Run(cfg, env)) else "cli_share_failed",
+                             lang, target=cfg["share_ssh"]))
         return 0
 
     color = color_on(cfg.get("color", "auto"), os.environ if env is None else env,
