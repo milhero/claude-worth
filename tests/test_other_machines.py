@@ -1,6 +1,11 @@
 import json
+import shlex
+import shutil
 import subprocess
+import sys
+import tempfile
 import unittest
+from pathlib import Path
 
 from ccsl import attribution, other_machines
 
@@ -41,27 +46,19 @@ class TestExport(unittest.TestCase):
         self.assertEqual(entries["worth"]["to"], "2026-12-17")
 
 
-class TestMerge(unittest.TestCase):
-    def test_entries_of_the_same_source_are_replaced_and_others_kept(self):
-        pc = {"project": "hw", "source": "PC (Windows)", "models": {}}
-        old = {"project": "pcn", "source": "Mac", "models": {}}
-        new = [{"project": "pcn", "source": "Mac", "models": {"m": {"out": 1}}}]
-        self.assertEqual(other_machines.merged([pc, old], new, "Mac"), [pc] + new)
-        self.assertEqual(other_machines.merged({"entries": [pc, old]}, new, "Mac"),
-                         {"entries": [pc] + new})
-        self.assertEqual(other_machines.merged(None, new, "Mac"), new)
-
-
 class FakeSsh:
-    def __init__(self, remote, read_code=0):
-        self.remote, self.read_code, self.calls = remote, read_code, []
+    """Runs the remote command here, in a folder that stands for the home there."""
+
+    def __init__(self, home, code=None):
+        self.home, self.code, self.calls = home, code, []
 
     def __call__(self, args, input=None, **kw):
-        self.calls.append((args, input))
-        if input is None:
-            return subprocess.CompletedProcess(args, self.read_code, stdout=self.remote,
-                                               stderr="")
-        return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+        self.calls.append(args)
+        if self.code is not None:
+            return subprocess.CompletedProcess(args, self.code)
+        command = args[-1].replace("python3", shlex.quote(sys.executable), 1)
+        return subprocess.run(command, shell=True, cwd=self.home, input=input,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 class TestShare(unittest.TestCase):
@@ -70,24 +67,40 @@ class TestShare(unittest.TestCase):
     RECORDS = [record(DAY1, {"claude-opus-5-5": {"in": 1, "out": 2, "cache_read": 3,
                                                   "cache_write": 4}}, {"pcn": 1.0})]
 
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, str(self.home), True)
+        self.file = self.home / self.CFG["share_path"]
+        self.file.parent.mkdir(parents=True)
+
     def test_the_server_file_gets_this_machines_entries_and_keeps_the_rest(self):
         pc = {"project": "hw", "source": "PC (Windows)", "models": {}}
-        ssh = FakeSsh(json.dumps([pc]))
+        old = {"project": "gone", "source": "Mac", "models": {}}
+        self.file.write_text(json.dumps([pc, old]), encoding="utf-8")
+        ssh = FakeSsh(self.home)
         self.assertTrue(other_machines.share(self.CFG, self.RECORDS, shares, run=ssh))
-        (read_args, _), (write_args, written) = ssh.calls
-        self.assertIn("BatchMode=yes", read_args)
-        self.assertIn("me@server", write_args)
-        content = json.loads(written)
+        self.assertIn("BatchMode=yes", ssh.calls[0])
+        self.assertIn("me@server", ssh.calls[0])
+        self.assertNotIn('"', ssh.calls[0][-1])
+        content = json.loads(self.file.read_text(encoding="utf-8"))
         self.assertEqual(content[0], pc)
-        self.assertEqual((content[1]["project"], content[1]["source"]), ("pcn", "Mac"))
+        self.assertEqual([(e["project"], e["source"]) for e in content[1:]], [("pcn", "Mac")])
 
-    def test_an_unreachable_or_unreadable_server_is_never_overwritten(self):
-        for ssh in (FakeSsh("", read_code=255), FakeSsh("{broken")):
-            self.assertFalse(other_machines.share(self.CFG, self.RECORDS, shares, run=ssh))
-            self.assertEqual(len(ssh.calls), 1)
+    def test_a_missing_file_is_created(self):
+        self.file.parent.rmdir()
+        self.assertTrue(other_machines.share(self.CFG, self.RECORDS, shares, run=FakeSsh(self.home)))
+        self.assertEqual(json.loads(self.file.read_text(encoding="utf-8"))[0]["project"], "pcn")
+
+    def test_an_unreachable_server_or_unreadable_file_is_never_overwritten(self):
+        self.assertFalse(other_machines.share(self.CFG, self.RECORDS, shares,
+                                              run=FakeSsh(self.home, code=255)))
+        self.file.write_text("{broken", encoding="utf-8")
+        self.assertFalse(other_machines.share(self.CFG, self.RECORDS, shares,
+                                              run=FakeSsh(self.home)))
+        self.assertEqual(self.file.read_text(encoding="utf-8"), "{broken")
 
     def test_nothing_happens_without_a_target(self):
-        ssh = FakeSsh("[]")
+        ssh = FakeSsh(self.home)
         self.assertFalse(other_machines.share({"share_ssh": ""}, self.RECORDS, shares, run=ssh))
         self.assertEqual(ssh.calls, [])
 

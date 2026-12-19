@@ -104,45 +104,59 @@ def export(records, source, shares):
     return result
 
 
-def merged(content, entries, source):
-    """The file's content with this source's entries replaced by entries."""
-    wrapped = isinstance(content, dict)
-    old = (content.get("entries") if wrapped else content) or []
-    kept = [e for e in old if not (isinstance(e, dict) and e.get("source") == source)]
-    new = kept + list(entries)
-    return dict(content, entries=new) if wrapped else new
+# Runs on the other machine: merges this machine's entries into its file.
+# Everything arrives on stdin and nothing comes back but the exit code;
+# Windows ssh can hang when its output is read through a pipe.
+REMOTE_MERGE = """
+import json, os, sys
+d = json.load(sys.stdin)
+p = os.path.expanduser(d["path"])
+try:
+    with open(p, encoding="utf-8-sig") as f:
+        c = json.load(f)
+except FileNotFoundError:
+    c = []
+if not isinstance(c, (list, dict)):
+    sys.exit(3)
+w = isinstance(c, dict)
+old = (c.get("entries") if w else c) or []
+new = [e for e in old if not (isinstance(e, dict) and e.get("source") == d["source"])]
+new += d["entries"]
+os.makedirs(os.path.dirname(p) or ".", exist_ok=True)
+t = p + ".tmp"
+with open(t, "w", encoding="utf-8") as f:
+    json.dump(dict(c, entries=new) if w else new, f, indent=2, ensure_ascii=False)
+    f.write("\\n")
+os.replace(t, p)
+"""
+
+
+def remote_command():
+    """A command line without double quotes, so Windows passes it on unchanged."""
+    import base64
+    code = base64.b64encode(REMOTE_MERGE.encode("utf-8")).decode("ascii")
+    return "python3 -c 'import base64,sys;exec(base64.b64decode(sys.argv[1]))' " + code
 
 
 def share(cfg, records, shares, run=None):
     """Send this machine's entries to the file on another machine over ssh.
 
-    Settings: share_ssh (user@host), share_as (the name the report shows),
-    share_path (the file, relative to the home folder there). The file is
-    read first and only written when that worked, so entries from other
-    machines are never lost. Returns whether it was written.
+    Settings: share_ssh (user@host or an ssh alias), share_as (the name the
+    report shows), share_path (the file, relative to the home folder there).
+    The other machine merges them in and replaces only entries of the same
+    source; a file it cannot read stays as it was. Returns whether it worked.
     """
-    import shlex
     import subprocess
 
     target = (cfg.get("share_ssh") or "").strip()
     if not target:
         return False
     source = (cfg.get("share_as") or "").strip() or "another machine"
-    path = shlex.quote(cfg.get("share_path") or ".claude/claude-statusline/other-machines.json")
+    payload = json.dumps({
+        "path": cfg.get("share_path") or ".claude/claude-statusline/other-machines.json",
+        "source": source, "entries": export(records, source, shares)}, ensure_ascii=True)
     run = run or subprocess.run
-    ssh = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", target]
-    got = run(ssh + ["if [ -f {0} ]; then cat {0}; fi".format(path)],
-              capture_output=True, text=True, timeout=60)
-    if got.returncode != 0:
-        return False
-    try:
-        content = json.loads(got.stdout) if got.stdout.strip() else []
-    except ValueError:
-        return False
-    if not isinstance(content, (list, dict)):
-        return False
-    text = json.dumps(merged(content, export(records, source, shares), source),
-                      indent=2, ensure_ascii=False) + "\n"
-    write = 'mkdir -p "$(dirname {0})" && cat > {0}.tmp && mv {0}.tmp {0}'.format(path)
-    done = run(ssh + [write], input=text, capture_output=True, text=True, timeout=60)
+    done = run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", target, remote_command()],
+               input=payload.encode("ascii"), stdout=subprocess.DEVNULL,
+               stderr=subprocess.DEVNULL, timeout=120)
     return done.returncode == 0
