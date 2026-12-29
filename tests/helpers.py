@@ -31,7 +31,9 @@ class Sandbox(unittest.TestCase):
         (self.claude / "projects").mkdir(parents=True)
         env = {"HOME": str(self.home), "USERPROFILE": str(self.home),
                "CLAUDE_CONFIG_DIR": str(self.claude), "LANG": "en_US.UTF-8"}
-        for name in ("LC_ALL", "LC_MESSAGES", "LANGUAGE", "NO_COLOR"):
+        # The tests may run inside a session of the desktop app.
+        for name in ("LC_ALL", "LC_MESSAGES", "LANGUAGE", "NO_COLOR",
+                     "CLAUDE_CODE_ACCOUNT_UUID", "CLAUDE_CODE_ORGANIZATION_UUID"):
             env[name] = ""
         patcher = mock.patch.dict(os.environ, env)
         patcher.start()

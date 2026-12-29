@@ -51,7 +51,8 @@ SUBSCRIPTIONS = {
 # Plan names that decide the tier on their own. Ultra currently shares its
 # rate limit tier with Max 20x, so the name is the only thing telling them
 # apart.
-NAMED_TIERS = (("ultra", "ultra"),)
+NAMED_TIERS = (("ultra", "ultra"), ("max 20x", "max_20x"), ("max 5x", "max_5x"),
+               ("pro", "pro"), ("team", "team"))
 
 
 def _number(value):
