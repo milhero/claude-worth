@@ -29,14 +29,35 @@ def failure_path(path=None):
     return p.with_name(p.name + ".failed")
 
 
-def remember_failure(path, wait=None):
+def _failure(path):
+    """(seconds to stay away, login) of the last failed lookup."""
+    try:
+        parts = failure_path(path).read_text(encoding="utf-8").split()
+        return int(parts[0]), (parts[1] if len(parts) > 1 else None)
+    except (OSError, ValueError, IndexError):
+        return 0, None
+
+
+def _other_login(noted, account):
+    return bool(account and noted and noted != account)
+
+
+def wait_after_failure(path, account=None):
+    """The pause the server asked this login for, 0 if none."""
+    wait, noted = _failure(path)
+    return 0 if _other_login(noted, account) else wait
+
+
+def remember_failure(path, wait=None, account=None):
     """Note a failed lookup, optionally with how long to stay away.
 
     A failure here has no consequences.
     """
     try:
         failure_path(path).parent.mkdir(parents=True, exist_ok=True)
-        failure_path(path).write_text(str(int(wait)) if wait else "", encoding="utf-8")
+        failure_path(path).write_text(
+            " ".join([str(int(wait or 0))] + ([account] if account else []))
+            if wait or account else "", encoding="utf-8")
     except Exception:
         pass
 
@@ -48,25 +69,26 @@ def forget_failure(path):
         pass
 
 
-def pause_after_failure(path, seconds):
+def pause_after_failure(path, seconds, account=None):
     """True while a failed lookup is younger than its pause.
 
     Without this pause the cache would stay old and every redraw would start
     the next attempt right away. A server that asked for a longer break
-    (rate limit) gets it.
+    (rate limit) gets it. The pause of another login does not count.
     """
     a = age(failure_path(path))
     if a is None:
         return False
-    try:
-        asked = int(failure_path(path).read_text(encoding="utf-8").strip() or 0)
-    except (OSError, ValueError):
-        asked = 0
-    return a < max(seconds, asked)
+    asked, noted = _failure(path)
+    return not _other_login(noted, account) and a < max(seconds, asked)
 
 
 def plan_path(env=None):
     return paths.data_file("plan.json", env)
+
+
+def now():
+    return time.time()
 
 
 def age(path):
@@ -82,8 +104,19 @@ def is_stale(path, seconds):
     return a is None or a > seconds
 
 
-def read(path, max_age):
-    """The cached data, or None if missing, broken or too old."""
+def belongs(path, account):
+    """Whether the file holds an answer for this login."""
+    if account is None:
+        return True
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    return isinstance(data, dict) and data.get("account") == account
+
+
+def read(path, max_age, account=None):
+    """The cached data, or None if missing, broken, too old or another login's."""
     a = age(path)
     if a is None or a > min(max_age, MAX_AGE):
         return None
@@ -91,7 +124,9 @@ def read(path, max_age):
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except Exception:
         return None
-    return data if isinstance(data, dict) else None
+    if not isinstance(data, dict) or (account and data.get("account") != account):
+        return None
+    return data
 
 
 def write(path, data):

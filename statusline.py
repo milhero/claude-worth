@@ -17,7 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from ccsl import (cache, config, draw, i18n, paths, project_costs, refresh,  # noqa: E402
+from ccsl import (account, cache, config, draw, i18n, paths, project_costs, refresh,  # noqa: E402
                   session_project, sources, themes)
 
 VERSION = sources.VERSION
@@ -48,9 +48,7 @@ def read_input():
 
 def claude_theme(env=None):
     """Claude Code's theme: settings.json first, the older ~/.claude.json after."""
-    custom = (os.environ if env is None else env).get("CLAUDE_CONFIG_DIR")
-    legacy = paths.claude_dir(env) / ".claude.json" if custom else paths.home() / ".claude.json"
-    for path in (paths.settings_file(env), legacy):
+    for path in (paths.settings_file(env), paths.global_config(env)):
         try:
             value = json.loads(path.read_text(encoding="utf-8")).get("theme")
         except Exception:
@@ -105,20 +103,22 @@ def build_status(data, cfg):
 
     if cfg.get("live_lookup"):
         path = cache.default_path()
-        # The server's plan beats the credentials file, which stays stale
-        # after a plan change. A plan does not change by the hour, so the
-        # stored answer stays good for a week.
+        # Everything stored belongs to a login. Right after a switch the
+        # numbers of the one before must not show up under the new one.
+        who = account.identity()
+        # The plan the server or Claude Code named for this login beats the
+        # credentials file, which stays stale after a plan change.
         try:
-            from_server = sources.plan_from_cache(cache.read_plan())
-            if from_server:
-                status.plan, status.plan_tier = from_server
+            named = account.current_plan()
+            if named:
+                status.plan, status.plan_tier = named
         except Exception:
             pass
         try:
             # Shown while it is at most an hour old: a value a little past
             # cache_seconds is still right, and during a rate-limit pause it
             # is the best there is.
-            cached = cache.read(path, cache.MAX_AGE)
+            cached = cache.read(path, cache.MAX_AGE, who)
             if cached is not None:
                 status.scoped = sources.scoped_gauge(cached, status.model)
                 # The lookup knows the server's state across all surfaces,
@@ -136,7 +136,8 @@ def build_status(data, cfg):
         due_lookup = False
         if cfg.get("live_lookup"):
             limit = cfg.get("cache_seconds", 300)
-            due_lookup = refresh.due(path, limit) or refresh.plan_due(cache.plan_path())
+            due_lookup = (refresh.due(path, limit, who)
+                          or refresh.plan_due(cache.plan_path(), who))
         if due_lookup or (cfg.get("cost_tracking") and refresh.collect_due()):
             refresh.spawn(sys.executable, Path(__file__).resolve())
     except Exception:
@@ -327,9 +328,10 @@ def main(argv):
         if cfg.get("live_lookup"):
             limit = cfg.get("cache_seconds", 300)
             path = cache.default_path()
-            if refresh.due(path, limit) or refresh.plan_due(cache.plan_path()):
+            who = account.identity()
+            if refresh.due(path, limit, who) or refresh.plan_due(cache.plan_path(), who):
                 refresh.run_once(path, sources.read_token(), plan_path=cache.plan_path(),
-                                 seconds=limit)
+                                 seconds=limit, account=who)
         refresh.collect_if_due(cfg)
         return 0
     if "--background" in argv:

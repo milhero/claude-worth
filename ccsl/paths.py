@@ -60,6 +60,14 @@ def settings_file(env=None):
     return claude_dir(env) / "settings.json"
 
 
+def global_config(env=None):
+    """Claude Code's own state file, beside the config folder by default."""
+    env = os.environ if env is None else env
+    if (env.get("CLAUDE_CONFIG_DIR") or "").strip():
+        return claude_dir(env) / ".claude.json"
+    return home() / ".claude.json"
+
+
 def ensure_data_dir(env=None):
     d = data_dir(env)
     d.mkdir(parents=True, exist_ok=True)

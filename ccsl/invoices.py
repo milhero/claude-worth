@@ -170,21 +170,43 @@ class Pricing:
     the days of that month. Which plan was in force comes from the changes the
     status line noted; before the first note it is the plan of the newest
     invoice, because nothing says it changed since.
+
+    Every login has its own subscription. Once logins are told apart, a day
+    costs the sum of those that were running: a subscription keeps being
+    billed while someone works with the other login.
     """
 
-    def __init__(self, prices=None, vat_percent=0.0, history=None):
+    def __init__(self, prices=None, vat_percent=0.0, history=None, accounts=None):
         self.prices = {}
         for name, value in (prices or {}).items():
             key, amount = canonical_plan(name), _number(value)
             if key and amount and amount > 0:
                 self.prices[key] = amount
         self.vat = vat_percent if 0 <= vat_percent < 100 else 0.0
-        self.history = sorted(
-            ((day, tuple(canonical_plan(n) for n in names if n)) for day, names in history or []),
-            key=lambda e: e[0])
+        self.history = self._timeline(history)
+        self.accounts = [(self._timeline(entry["changes"]), entry["seen"])
+                         for entry in (accounts or {}).values() if entry.get("changes")]
+
+    @staticmethod
+    def _timeline(changes):
+        return sorted(((day, tuple(canonical_plan(n) for n in names if n))
+                       for day, names in changes or []), key=lambda e: e[0])
 
     def __bool__(self):
         return bool(self.prices)
+
+    def _running(self, day):
+        """The plan names of every login's subscription on this day.
+
+        A login counts from its first day until a billing month after it was
+        last seen. After a longer break the one used last still counts.
+        """
+        begun = [(changes, seen) for changes, seen in self.accounts if changes[0][0] <= day]
+        if not begun:
+            return []
+        running = [c for c, seen in begun if day <= seen + timedelta(days=OPEN_SPAN_DAYS)]
+        running = running or [max(begun, key=lambda b: b[1])[0]]
+        return [[names for when, names in c if when <= day][-1] for c in running]
 
     def _names_on(self, day, newest_plan):
         """Names the plan on this day goes by, most specific first."""
@@ -197,11 +219,14 @@ class Pricing:
 
     def fee(self, day, newest_plan=None):
         """The fee of this day, or None when no price is known for its plan."""
-        for name in self._names_on(day, newest_plan):
-            if name in self.prices:
-                month = self.prices[name] * (1 + self.vat / 100)
-                return month / calendar.monthrange(day.year, day.month)[1]
-        return None
+        plans = self._running(day) or [self._names_on(day, newest_plan)]
+        known = [next((self.prices[n] for n in names if n in self.prices), None)
+                 for names in plans]
+        known = [price for price in known if price]
+        if not known:
+            return None
+        month = sum(known) * (1 + self.vat / 100)
+        return month / calendar.monthrange(day.year, day.month)[1]
 
 
 def fee_for_day(day, invoices, pricing=None):
@@ -258,8 +283,8 @@ def load_pricing(path=None, env=None):
     if not isinstance(data, dict):
         data = {}
     prices = data.get("prices") if isinstance(data.get("prices"), dict) else {}
-    history = plan_history.load(env=env)
-    return Pricing(prices, _number(data.get("vat_percent")) or 0.0, history)
+    return Pricing(prices, _number(data.get("vat_percent")) or 0.0, plan_history.load(env=env),
+                   plan_history.load_accounts(env=env))
 
 
 def save(invoices, currency, path=None, env=None):

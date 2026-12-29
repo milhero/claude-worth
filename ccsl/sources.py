@@ -405,12 +405,16 @@ def live_gauge(usage, kind, gauge_key, label):
 WINDOW_TOLERANCE = 120
 
 
-def fresher(a, b):
+def fresher(a, b, now=None):
     """Of two readings of the same window, pick the more recent one.
 
     Within a window usage only rises, so the higher value is the newer one.
     After a reset it drops, and height would mislead: there the later reset
     time decides.
+
+    Two windows that are both still running cannot belong to one login. Then
+    `a`, Claude Code's input, still carries the last answer of the login
+    before, and `b`, the lookup made with the current one, is right.
     """
     if a is None:
         return b
@@ -419,6 +423,9 @@ def fresher(a, b):
     if a.resets_at is not None and b.resets_at is not None:
         gap = abs((a.resets_at - b.resets_at).total_seconds())
         if gap > WINDOW_TOLERANCE:
+            now = now or datetime.now(timezone.utc)
+            if min(a.resets_at, b.resets_at) > now:
+                return b
             return a if a.resets_at > b.resets_at else b
     return a if a.percent >= b.percent else b
 

@@ -30,13 +30,6 @@ RATE_LIMIT_MAX = 3600
 PLAN_EVERY = 3600
 
 
-def _previous_wait(path):
-    try:
-        return int(cache.failure_path(path).read_text(encoding="utf-8").strip() or 0)
-    except (OSError, ValueError):
-        return 0
-
-
 def _wait_from(error, previous=0):
     """Seconds to stay away after a rate-limited answer, None for other errors.
 
@@ -53,24 +46,25 @@ def _wait_from(error, previous=0):
     return max(RATE_LIMIT_PAUSE, asked, grown)
 
 
-def rate_limited(path):
+def rate_limited(path, account=None):
     """True while a rate-limit pause from the server is running."""
-    return _previous_wait(path) > 0 and cache.pause_after_failure(path, 0)
+    return cache.wait_after_failure(path, account) > 0 and \
+        cache.pause_after_failure(path, 0, account)
 
 
-def due(cache_path, seconds):
-    """Whether the usage lookup should run now: stale and not pausing."""
-    return cache.is_stale(cache_path, seconds) and \
-        not cache.pause_after_failure(cache_path, seconds)
+def due(cache_path, seconds, account=None):
+    """Whether the usage lookup should run now: stale or another login's, and
+    not pausing."""
+    return (cache.is_stale(cache_path, seconds) or not cache.belongs(cache_path, account)) \
+        and not cache.pause_after_failure(cache_path, seconds, account)
 
 
-def plan_due(plan_file):
-    return cache.is_stale(plan_file, PLAN_EVERY) and \
-        not cache.pause_after_failure(plan_file, PLAN_EVERY)
+def plan_due(plan_file, account=None):
+    return due(plan_file, PLAN_EVERY, account)
 
 
 def run_once(cache_path, token, fetch=None, timeout=10, fetch_profile=None,
-             plan_path=None, seconds=0):
+             plan_path=None, seconds=0, account=None):
     """Look up what is due and write the cache. Always returns 0.
 
     The token is passed in explicitly and never read here. Otherwise None
@@ -86,6 +80,9 @@ def run_once(cache_path, token, fetch=None, timeout=10, fetch_profile=None,
     after taking the lock, so a window that waited for it does not repeat
     the lookup another window just made. A rate limit on one means no
     request on the other in the same run.
+
+    `account` is the fingerprint of the login the token belongs to. It is
+    stored with every answer, so nobody reads it for another login.
     """
     if not token:
         return 0
@@ -96,31 +93,34 @@ def run_once(cache_path, token, fetch=None, timeout=10, fetch_profile=None,
 
     # Both lookups go to the same server: while it asks for a break, neither
     # is made.
-    limited = rate_limited(cache_path) or rate_limited(cache_path.with_name("plan.json")
-                                                       if plan_path is None else plan_path)
+    plan_file = plan_path or cache_path.with_name("plan.json")
+    limited = rate_limited(cache_path, account) or rate_limited(plan_file, account)
+    belonging = {"account": account} if account else {}
     try:
-        if not limited and due(cache_path, seconds):
+        if not limited and due(cache_path, seconds, account):
             try:
                 lookup = fetch or sources.fetch_usage
-                cache.write(cache_path, sources.reduce_usage(lookup(token, timeout=timeout)))
+                cache.write(cache_path, dict(
+                    sources.reduce_usage(lookup(token, timeout=timeout)), **belonging))
                 cache.forget_failure(cache_path)
             except Exception as error:
-                wait = _wait_from(error, _previous_wait(cache_path))
+                wait = _wait_from(error, cache.wait_after_failure(cache_path, account))
                 limited = limited or wait is not None
-                cache.remember_failure(cache_path, wait)
+                cache.remember_failure(cache_path, wait, account)
 
         if fetch_profile is None and fetch is None:
             fetch_profile = sources.fetch_profile
-        plan_file = plan_path or cache_path.with_name("plan.json")
-        if fetch_profile is not None and not limited and plan_due(plan_file):
+        if fetch_profile is not None and not limited and plan_due(plan_file, account):
             try:
                 plan = sources.reduce_profile(fetch_profile(token, timeout=timeout))
                 if plan:
-                    cache.write(plan_file, {"plan": plan})
-                    plan_history.note(plan, path=Path(plan_file).with_name("plan-history.json"))
+                    cache.write(plan_file, dict({"plan": plan}, **belonging))
+                    plan_history.note(plan, path=Path(plan_file).with_name("plan-history.json"),
+                                      account=account)
                 cache.forget_failure(plan_file)
             except Exception as error:
-                cache.remember_failure(plan_file, _wait_from(error, _previous_wait(plan_file)))
+                cache.remember_failure(plan_file, _wait_from(
+                    error, cache.wait_after_failure(plan_file, account)), account)
     finally:
         locks.release(handle)
     return 0
