@@ -31,6 +31,9 @@ def known_roots(records):
 
 def session_shares(record, ctx):
     """{project: share} for one session. The shares add up to 1.0."""
+    whole = ctx.session_project(timeline.started_in(record or {}))
+    if whole:
+        return {whole: 1.0}
     main = collections.Counter()
     fallback = collections.Counter()
     for field in SOURCES:

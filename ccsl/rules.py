@@ -16,6 +16,10 @@ A path is classified in this order:
      project, for people who keep projects without git in one place,
   4. otherwise it stays unassigned.
 
+A rule with "sessions": true reaches further: every session that STARTED in
+its folder counts for its project as a whole, wherever its files lie. That is
+for work that is steered from one place and reads and writes all over the disk.
+
 That works whatever someone's folder layout looks like. Explicit rules are
 there for the cases detection cannot know: a monorepo split into parts, two
 repositories that are one project, a renamed folder.
@@ -130,7 +134,9 @@ def save(rules, path=None, env=None):
     content = {
         "_help": "prefix, project, rank. rank is project, secondary or neutral. "
                  "The longest matching prefix wins; a prefix ending in '-' matches "
-                 "the start of a folder name.",
+                 "the start of a folder name, one starting with '*/' a folder "
+                 "anywhere. \"sessions\": true counts every session started there "
+                 "for the project as a whole.",
         "rules": rules,
     }
     paths.write_atomic(target, json.dumps(content, indent=2, ensure_ascii=False) + "\n")
@@ -140,8 +146,12 @@ def _matches(path, prefix):
     """Prefix match at a path boundary.
 
     A prefix that ends in a hyphen is meant as the start of a name
-    (worktrees/myapp-) and may match in the middle of a folder name.
+    (worktrees/myapp-) and may match in the middle of a folder name. One that
+    starts with "*/" names a folder wherever it lies, for places whose path
+    nobody wants to write out.
     """
+    if prefix.startswith("*/"):
+        return (path + "/").find(prefix[1:] + "/") >= 0
     if path == prefix:
         return True
     if prefix.endswith(("-", "/")):
@@ -302,6 +312,16 @@ class Context:
             else:
                 name, rank, length = project, r, len(prefix)
         return name, rank, length >= 0
+
+    def session_project(self, started_in):
+        """The project a rule gives to whole sessions started in this folder,
+        or None. The longest matching prefix wins, as for paths."""
+        p = normalize(started_in)
+        if not p:
+            return None
+        found = [r for r in self.rules if r.get("sessions") is True and r.get("project")
+                 and r.get("prefix") and _matches(p, r["prefix"])]
+        return max(found, key=lambda r: len(r["prefix"]))["project"] if found else None
 
     def classify(self, path, use_roots=True):
         """(project, rank) for a path.

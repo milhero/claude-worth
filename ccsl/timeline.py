@@ -320,8 +320,16 @@ def projects(record, ctx):
     return known[1]
 
 
+def started_in(record):
+    """The folder a session began in: the first one its log names."""
+    return next(iter(record.get("cwd") or {}), None)
+
+
 def _projects(record, ctx):
     segments, places = record.get("segments") or [], record.get("places") or []
+    whole = ctx.session_project(started_in(record))
+    if whole:
+        return [whole] * len(segments)
     for rank in ("project", "secondary"):
         evidence = [gains(s, places, ctx, rank) for s in segments]
         if any(evidence):
