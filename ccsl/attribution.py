@@ -76,6 +76,18 @@ def bookings(record, ctx, prices=None):
     return {(day, name): usd * share for name, share in session_shares(record, ctx).items()}
 
 
+def shares(record, ctx, prices=None):
+    """{project: share} of one session over all its days."""
+    booked = bookings(record, ctx, prices)
+    whole = sum(booked.values())
+    if not whole:
+        return session_shares(record, ctx)
+    result = {}
+    for (_, name), value in booked.items():
+        result[name] = result.get(name, 0.0) + value / whole
+    return result
+
+
 def evaluate(records, ctx, invoices, start=None, end=None, backfill_days=None, rates=None,
              pricing=None, prices=None):
     """The balance over the given sessions.

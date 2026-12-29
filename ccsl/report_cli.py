@@ -17,7 +17,7 @@ import sys
 from datetime import date, datetime, timedelta, timezone
 
 from . import (archive, attribution, backfill, checks, config, daily_rates, discover,
-               draw, i18n, invoices as inv, other_machines, paths, project_costs, report,
+               draw, i18n, invoices as inv, other_machines, paths, project_costs, refresh, report,
                rules as rules_mod, sources)
 
 # The summary keeps each session's share for this long. The status line only
@@ -149,7 +149,8 @@ class Run:
             # Shown as "?" rather than guessed; the self-check says why.
             self.currency = "?"
         self.today = checks.today_local()
-        self.rates = daily_rates.measured(self.records, self.invoices)
+        self.prices = archive.derive_prices(self.records)
+        self.rates = daily_rates.measured(self.records, self.invoices, self.prices)
         self.start = backfill.archive_start(self.records)
 
     def summary(self, start=None, end=None, measured_only=False, refreeze=False, lang="en"):
@@ -160,7 +161,7 @@ class Run:
                 self.rates, self.cfg, path=backfill.frozen_path(self.env), refreeze=refreeze)
         result = attribution.evaluate(self.records, self.ctx, self.invoices, start=start,
                                       end=end, backfill_days=backfill_days, rates=self.rates,
-                                      pricing=self.pricing)
+                                      pricing=self.pricing, prices=self.prices)
         result["daily_rates"] = self.rates
         result["backfill"] = meta
         if start:
@@ -190,39 +191,41 @@ class Run:
         return target
 
 
-def collect(cfg=None, env=None):
+def collect(cfg=None, env=None, again_seconds=None):
     cfg = cfg or config.load(env=env)
     records = archive.read(archive.archive_path(env))
     ctx = rules_mod.Context(rules_mod.load(env=env), roots=cfg.get("project_roots"), env=env,
                             known_roots=attribution.known_roots(records))
     return archive.collect(paths.logs_dir(env), archive.archive_path(env), ctx=ctx,
-                           state=archive.state_path(env))
+                           state=archive.state_path(env), again_seconds=again_seconds)
 
 
 def share(run):
     """Hand this machine's work to the report on another one, if set up."""
     try:
         return other_machines.share(
-            run.cfg, run.records, lambda rec: attribution.session_shares(rec, run.ctx))
+            run.cfg, run.records, lambda rec: attribution.shares(rec, run.ctx, run.prices))
     except Exception:
         return False
 
 
 def collect_and_summarize(env=None):
-    """What the status line's background process runs every few hours."""
+    """What the status line's background process runs now and then."""
     cfg = config.load(env=env)
-    if collect(cfg, env).get("busy"):
+    collected = collect(cfg, env, again_seconds=refresh.AGAIN_SECONDS)
+    if collected.get("busy"):
         # Another window is writing the archive right now; its run will
         # write the summary. Writing one now would use old numbers.
-        return
+        return collected
     run = Run(cfg, env)
     if run.records:
         result = run.summary(lang=i18n.resolve(cfg.get("language")))
         result["other_machines"] = other_machines.value(
             other_machines.read(other_machines.default_path(env)),
-            archive.derive_prices(run.records))
+            run.prices)
         run.write_summary(result)
         share(run)
+    return collected
 
 
 def main(argv=None, env=None):
@@ -290,7 +293,7 @@ def main(argv=None, env=None):
 
     result["other_machines"] = other_machines.value(
         other_machines.read(other_machines.default_path(env)),
-        archive.derive_prices(run.records), project=args.project, start=start, end=end)
+        run.prices, project=args.project, start=start, end=end)
 
     # A filtered view must never overwrite the summary: the status line would
     # show only that slice until the next full run.

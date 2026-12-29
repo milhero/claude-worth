@@ -12,7 +12,7 @@ not a maximum: above-average days get cut, the estimate rather ends up low.
 import math
 from datetime import datetime, timezone
 
-from . import invoices as inv
+from . import archive, invoices as inv, timeline
 
 # The plans behave like their names: Max 5x and Max 20x are five and twenty
 # times Pro. Ultra currently shares the rate limit tier of Max 20x.
@@ -28,7 +28,7 @@ FACTORS = {
 }
 
 
-def measured(records, invoices):
+def measured(records, invoices, prices=None):
     """Measured API value per active day, per plan.
 
     The obvious route, turning percent of the weekly limit into dollars,
@@ -38,20 +38,25 @@ def measured(records, invoices):
     """
     per_plan = {}
     for record in records or []:
-        start, usd = record.get("start_ms"), record.get("usd")
-        if not isinstance(start, (int, float)) or not isinstance(usd, (int, float)):
-            continue
-        try:
-            day = datetime.fromtimestamp(start / 1000, tz=timezone.utc).astimezone().date()
-        except (OverflowError, OSError, ValueError):
-            continue
-        plan = inv.plan_on(day, invoices)
-        if not plan:
-            continue
-        entry = per_plan.setdefault(plan, {"usd": 0.0, "days": set()})
-        entry["usd"] += usd
-        entry["days"].add(day)
+        for day, usd in (timeline.per_day(record, prices) or _whole(record)).items():
+            plan = inv.plan_on(day, invoices)
+            if not plan:
+                continue
+            entry = per_plan.setdefault(plan, {"usd": 0.0, "days": set()})
+            entry["usd"] += usd
+            entry["days"].add(day)
     return {plan: e["usd"] / len(e["days"]) for plan, e in per_plan.items() if e["days"]}
+
+
+def _whole(record):
+    """A session without a timeline counts on the day it started."""
+    start, usd = record.get("start_ms"), archive.value(record)
+    if not isinstance(start, (int, float)) or usd is None:
+        return {}
+    try:
+        return {datetime.fromtimestamp(start / 1000, tz=timezone.utc).astimezone().date(): usd}
+    except (OverflowError, OSError, ValueError):
+        return {}
 
 
 def derive(measured_rates):

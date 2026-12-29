@@ -73,7 +73,7 @@ class TestSignals(Sandbox):
         self.assertEqual(s["paths"], {})
 
     def test_escaped_windows_paths_in_commands(self):
-        from ccsl.session_project import paths_in_command, unescape
+        from ccsl.commands import paths_in_command, unescape
         command = unescape('cd \\"C:\\\\Users\\\\ana\\\\proj\\" && dir')
         self.assertEqual(paths_in_command(command), ["C:\\Users\\ana\\proj"])
         signals = archive.Signals(rules.Context([]))

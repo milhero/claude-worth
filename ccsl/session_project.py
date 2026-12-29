@@ -1,155 +1,165 @@
 """Which project the running session works on, for the status line.
 
-The working directory wanders during a session: whoever writes a note in the
-memory folder stands there for a moment. The project shown must not wander
-with it, so the last project recognised is remembered per session id.
+The working directory does not tell: whoever starts Claude Code in the home
+folder never leaves it and still works on a project. What was edited, read
+and run tells, and it is in the transcript whose path the status line gets.
 
-The cost attribution is not affected by any of this: it weighs every path a
-session touched, not only the current directory.
+The weights are those of the cost attribution (timeline.py), so the line and
+the report agree. The line only cannot look ahead, so a glance elsewhere
+leaves it alone, one edited file changes it at once, and commands need a few
+answers.
+
+Between two redraws the state of a session is kept in a small file of its
+own: how far the transcript was read, and how the projects stand. Each
+redraw then reads the new lines only, and open windows do not overwrite each
+other's memory.
 """
 
 import json
 import re
 from pathlib import Path
 
-from . import paths, rules as rules_mod
+from . import paths, rules as rules_mod, timeline
 
-# Nobody needs more sessions at once. The file stays small without a
-# clean-up routine of its own.
+# Nobody needs more sessions at once.
 MAX_SESSIONS = 60
 
+# A transcript met for the first time is read backwards in growing blocks
+# until something turns up. A long session often ends in plain text; giving
+# up after 64 KB would lose the project exactly where most work happened. A
+# full pass through many megabytes would not be acceptable either.
+BLOCKS = (65536, 524288, 2097152)
 
-def default_path(env=None):
-    return paths.data_file("sessions.json", env)
+
+def states_dir(env=None):
+    return paths.data_file("sessions", env)
 
 
-def _read(path):
+def state_path(session, env=None):
+    name = re.sub(r"[^A-Za-z0-9_-]", "_", str(session))[:100]
+    return states_dir(env) / (name + ".json")
+
+
+def read_state(session, env=None):
+    if not session:
+        return {}
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        data = json.loads(state_path(session, env).read_text(encoding="utf-8"))
     except Exception:
         return {}
     return data if isinstance(data, dict) else {}
 
 
-def _remember(path, session, name):
-    """Remember a session's project without letting the file grow."""
-    known = _read(path)
-    if known.get(session) == name:
+def write_state(session, state, env=None):
+    """Keep a session's state. A new one makes room by dropping the oldest."""
+    if not session:
         return
-    known.pop(session, None)
-    known[session] = name
-    # Keep the newest. dicts keep insertion order, a re-entry moves to the end.
-    if len(known) > MAX_SESSIONS:
-        for key in list(known)[:len(known) - MAX_SESSIONS]:
-            del known[key]
+    target = state_path(session, env)
     try:
-        paths.write_atomic(path, json.dumps(known, ensure_ascii=False))
+        new = not target.exists()
+        paths.write_atomic(target, json.dumps(state, ensure_ascii=False))
+        if new:
+            _clean_up(target.parent)
     except Exception:
         pass
 
 
-# Backwards in growing blocks until something turns up. A long session often
-# ends in plain text; giving up after 64 KB would lose the project exactly
-# where most work happened. A full pass through many megabytes on every
-# redraw would not be acceptable either, hence the cap.
-BLOCKS = (65536, 524288, 2097152)
-
-PATH_FIELD = re.compile(r'"(?:file_path|notebook_path|cwd)"\s*:\s*"((?:[^"\\]|\\.){3,400})"')
-
-# Only the command field, not the whole text. CLAUDE.md and memory files name
-# project paths and sit in every session's prompt; counting them would find
-# the same project everywhere.
-COMMAND_FIELD = re.compile(r'"command"\s*:\s*"((?:[^"\\]|\\.)*)"')
-
-# Absolute paths in shell commands: POSIX (two parts at least), ~/..., and
-# Windows drive paths.
-POSIX_PATH = re.compile(r"(?<![\w/.~-])(/[A-Za-z0-9._@+-]+(?:/[A-Za-z0-9._@+-]+)+)")
-HOME_PATH = re.compile(r"(?<![\w/])(~/[A-Za-z0-9._@+/-]+)")
-WINDOWS_PATH = re.compile(r"(?<![\w])([A-Za-z]:[\\/][^\s\"'<>|;&*?]+)")
+def _clean_up(folder):
+    files = sorted(folder.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for old in files[MAX_SESSIONS:]:
+        old.unlink()
 
 
-def unescape(json_string):
-    """The text of a JSON string literal without its escapes."""
+def _remembered_before(session, env=None):
+    """The project the version before kept in one file for all sessions."""
     try:
-        return json.loads('"' + json_string + '"')
-    except ValueError:
-        return json_string
-
-
-def paths_in_command(command):
-    found = POSIX_PATH.findall(command) + HOME_PATH.findall(command)
-    found += WINDOWS_PATH.findall(command)
-    return [p.rstrip(".,:;)") for p in found]
-
-
-def from_transcript(transcript, ctx):
-    """The project from the most recently touched files.
-
-    Whoever starts Claude Code in the home folder and never changes directory
-    still works on a project. The directory does not tell, the edited files
-    do; they are not in the status line input, but in the transcript whose
-    path it carries.
-    """
-    if not transcript:
+        name = json.loads(paths.data_file("sessions.json", env).read_text(
+            encoding="utf-8")).get(session)
+    except Exception:
         return None
-    done = 0
-    for block in BLOCKS:
+    return name if isinstance(name, str) else None
+
+
+def _read_from(transcript, start, whole_line):
+    """(records of the complete assistant lines from start on, new position)."""
+    with open(str(transcript), "rb") as f:
+        f.seek(start)
+        text = f.read()
+    if not whole_line:
+        cut = text.find(b"\n") + 1
+        start, text = start + cut, text[cut:]
+    # Claude Code may be writing the last line right now.
+    text = text[:text.rfind(b"\n") + 1]
+    found = []
+    for line in text.split(b"\n"):
+        if b'"assistant"' not in line:
+            continue
         try:
-            with open(str(transcript), "rb") as f:
-                f.seek(0, 2)
-                size = f.tell()
-                if done >= size:
-                    break
-                f.seek(max(0, size - block))
-                text = f.read().decode("utf-8", errors="replace")
-        except Exception:
-            return None
-        done = block
-
-        candidates = [(unescape(p), True) for p in PATH_FIELD.findall(text)]
-        for command in COMMAND_FIELD.findall(text):
-            candidates += [(p, False) for p in paths_in_command(unescape(command))]
-
-        counts = {}
-        for hit, use_roots in candidates:
-            name, rank = ctx.classify(hit, use_roots=use_roots)
-            # Only rank project: secondary would turn note-taking into the
-            # session's project.
-            if rank == "project" and name:
-                counts[name] = counts.get(name, 0) + 1
-        if counts:
-            return max(counts.items(), key=lambda kv: kv[1])[0]
-    return None
+            record = json.loads(line.decode("utf-8", errors="replace"))
+        except ValueError:
+            continue
+        if isinstance(record, dict) and record.get("type") == "assistant":
+            found.append(record)
+    return found, start + len(text)
 
 
-def determine(session, current_dir, project_dir, ctx, path=None, transcript=None):
+def follow(transcript, ctx, state):
+    """Bring the state up to the end of the transcript. True if it changed."""
+    try:
+        size = Path(transcript).stat().st_size
+    except (OSError, TypeError):
+        return False
+    at = state.get("at")
+    if state.get("transcript") != str(transcript) or not isinstance(at, int) or at > size:
+        at = None
+    if at == size:
+        return False
+    if at is not None and size - at <= BLOCKS[-1]:
+        records, end = _read_from(transcript, at, True)
+        if end == at:
+            return False
+        state["follow"] = timeline.follow(records, ctx, state.get("follow"))
+    else:
+        for block in BLOCKS:
+            start = max(0, size - block)
+            records, end = _read_from(transcript, start, start == 0)
+            state["follow"] = timeline.follow(records, ctx, None)
+            if state["follow"].get("name") or start == 0:
+                break
+    state["transcript"], state["at"] = str(transcript), end
+    return True
+
+
+def determine(session, current_dir, project_dir, ctx, transcript=None):
     """The project of this session, in four steps.
 
-    1. The current directory, if it is a project. It gets remembered.
-    2. The directory the session started in.
-    3. The project last recognised in this session.
-    4. The most recently touched files in the transcript (remembered too, so
-       the expensive search runs once per session).
+    1. What the transcript shows was worked on.
+    2. The current directory, if it is a project.
+    3. The directory the session started in.
+    4. The project last recognised in this session.
     """
-    target = Path(path) if path else default_path()
+    state = read_state(session)
+    try:
+        changed = bool(transcript) and follow(transcript, ctx, state)
+    except Exception:
+        changed = False
 
+    name = (state.get("follow") or {}).get("name")
     for directory in (current_dir, project_dir):
-        if not directory:
+        if name or not directory:
             continue
-        name, rank = ctx.classify(directory)
-        if rank == "project" and name:
-            if session:
-                _remember(target, session, name)
-            return name
+        found, rank = ctx.classify(directory)
+        # Only rank project: secondary would turn note-taking into the
+        # session's project.
+        if rank == "project":
+            name = found
+    if not name:
+        name = state.get("name") or _remembered_before(session)
 
-    if session:
-        known = _read(target).get(session)
-        if known:
-            return known
-
-    name = from_transcript(transcript, ctx)
-    if name and session:
-        _remember(target, session, name)
+    if name != state.get("name"):
+        state["name"], changed = name, True
+    if changed:
+        write_state(session, state)
     return name
 
 

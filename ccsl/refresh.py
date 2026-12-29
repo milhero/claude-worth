@@ -6,7 +6,7 @@ several open windows do not all ask at once.
 
 The same process keeps the cost archive growing. Claude Code deletes its
 logs after 30 days by default; with the tracker on, the archive is updated
-at most every few hours, so nobody needs a system timer for it.
+as often as it is cheap, so nobody needs a system timer for it.
 """
 
 import os
@@ -17,8 +17,13 @@ from pathlib import Path
 
 from . import cache, locks, paths, plan_history, sources
 
-COLLECT_EVERY = 6 * 3600
-
+# The archive may take a thirtieth of the time: a run of ten seconds comes
+# every quarter of an hour, one of ten minutes every five hours.
+COLLECT_SHARE = 30
+COLLECT_MIN, COLLECT_MAX = 15 * 60, 6 * 3600
+# After an update old logs are read once more, in portions.
+COLLECT_REST = 2 * 60
+AGAIN_SECONDS = 60
 
 # How long to stay away after the server said "too many requests" without
 # naming a time.
@@ -126,10 +131,21 @@ def run_once(cache_path, token, fetch=None, timeout=10, fetch_profile=None,
     return 0
 
 
-def collect_due(env=None, every=COLLECT_EVERY):
+def _collect_pause(stamp):
+    """Seconds between two runs, from how long the last one took."""
+    try:
+        parts = stamp.read_text(encoding="utf-8").split()
+        if len(parts) > 2 and int(parts[2]):
+            return COLLECT_REST
+        return min(COLLECT_MAX, max(COLLECT_MIN, float(parts[1]) * COLLECT_SHARE))
+    except (OSError, ValueError, IndexError):
+        return COLLECT_MIN
+
+
+def collect_due(env=None):
     stamp = paths.data_file("collect.stamp", env)
     a = cache.age(stamp)
-    return a is None or a > every
+    return a is None or a > _collect_pause(stamp)
 
 
 def collect_if_due(cfg, env=None, collect=None):
@@ -143,7 +159,9 @@ def collect_if_due(cfg, env=None, collect=None):
     stamp = paths.data_file("collect.stamp", env)
     try:
         paths.ensure_data_dir(env)
-        stamp.write_text(str(int(time.time())), encoding="utf-8")
+        # A run that never gets to its end counts as a long one.
+        begun = time.time()
+        stamp.write_text("{:.0f} {}".format(begun, COLLECT_MAX), encoding="utf-8")
     except Exception:
         return False
     try:
@@ -155,7 +173,10 @@ def collect_if_due(cfg, env=None, collect=None):
         if collect is None:
             from . import report_cli
             collect = report_cli.collect_and_summarize
-        collect()
+        result = collect()
+        waiting = result.get("waiting") if isinstance(result, dict) else 0
+        stamp.write_text("{:.0f} {:.2f} {}".format(begun, time.time() - begun, waiting or 0),
+                         encoding="utf-8")
         return True
     except Exception:
         return False

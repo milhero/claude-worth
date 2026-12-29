@@ -11,7 +11,7 @@ import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import (attribution, backfill, cache, config, invoices as inv,
+from . import (archive, attribution, backfill, cache, config, invoices as inv,
                other_machines, paths, rules as rules_mod, sources)
 
 # How deep below the home folder repositories are looked for. Two levels
@@ -133,9 +133,11 @@ def run(env=None, records=None, cfg=None, scan=True):
     # Repositories: the ones sessions worked in, plus a shallow scan.
     worked_in = set(attribution.known_roots(records).values())
     project_usd = {}
-    for r in records:
-        for name, share in attribution.session_shares(r, ctx).items():
-            project_usd[name] = project_usd.get(name, 0.0) + (r.get("usd") or 0) * share
+    prices = archive.derive_prices(records)
+    booked = [attribution.bookings(r, ctx, prices) for r in records]
+    for one in booked:
+        for (_, name), usd in one.items():
+            project_usd[name] = project_usd.get(name, 0.0) + usd
     repos = sorted(worked_in | set(scan_repos() if scan else []))
     emails = set(e.lower() for e in cfg.get("git_author_emails") or [])
     try:
@@ -162,16 +164,15 @@ def run(env=None, records=None, cfg=None, scan=True):
     unassigned = {}
     cutoff = datetime.now(timezone.utc).astimezone().date() - timedelta(days=30)
     total_30 = unassigned_30 = 0.0
-    for r in records:
-        day = attribution.day_of(r.get("start_ms"))
-        shares = attribution.session_shares(r, ctx)
-        usd = r.get("usd") or 0
-        if day and day >= cutoff:
-            total_30 += usd
-            unassigned_30 += usd * shares.get(attribution.UNASSIGNED, 0.0)
-        if attribution.UNASSIGNED in shares:
-            for cwd in (r.get("cwd") or {}):
-                unassigned[cwd] = unassigned.get(cwd, 0.0) + usd * shares[attribution.UNASSIGNED]
+    for r, one in zip(records, booked):
+        for (day, name), usd in one.items():
+            nobody = name == attribution.UNASSIGNED
+            if day >= cutoff:
+                total_30 += usd
+                unassigned_30 += usd if nobody else 0.0
+            if nobody:
+                for cwd in (r.get("cwd") or {}):
+                    unassigned[cwd] = unassigned.get(cwd, 0.0) + usd
     top_unassigned = sorted(unassigned.items(), key=lambda kv: -kv[1])[:15]
     share_30 = round(unassigned_30 / total_30, 3) if total_30 else None
     if share_30 and share_30 > 0.1:

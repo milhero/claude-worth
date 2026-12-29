@@ -14,13 +14,14 @@ project costs a fixed amount of evidence. A glance into another repository
 therefore changes nothing, while real work there does, and it is booked from
 its first answer, because the decision is made knowing what came after.
 
-The status line uses the same weights, only without the look ahead (Follower).
+The status line uses the same weights, only without the look ahead (follow).
 """
 
+import copy
 from datetime import datetime
 
 from .rules import is_temp, normalize
-from .session_project import paths_in_command
+from .commands import paths_in_command
 
 # Evidence per answer for a place: written, read, named in a command.
 WRITE, READ, COMMAND = 4.0, 2.0, 1.0
@@ -44,6 +45,15 @@ TOKENS = (("in", "input_tokens"), ("out", "output_tokens"),
 # Folders kept below a repository, enough for rules that split a monorepo.
 DEPTH_IN_REPO = 3
 DEPTH = 8
+
+
+def time_ms(text):
+    if not isinstance(text, str):
+        return None
+    try:
+        return int(datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp() * 1000)
+    except (ValueError, OverflowError, OSError):
+        return None
 
 
 def touched(record):
@@ -72,9 +82,10 @@ def touched(record):
 class Places:
     """The places of one session: shortened, without file names, each once."""
 
-    def __init__(self, ctx, temps):
+    def __init__(self, ctx, temps, listed=()):
         self.ctx, self.temps = ctx, temps
-        self.listed, self.index, self.known = [], {}, {}
+        self.listed, self.known = [list(p) for p in listed], {}
+        self.index = {p[0]: i for i, p in enumerate(self.listed)}
 
     def find(self, kind, raw):
         """(index, anchor) of a path, or None when it says nothing.
@@ -145,12 +156,15 @@ class Stream:
                 entry["seen"][(kind, place[0])] = place[1]
 
     def segments(self, number):
-        done, now = [], None
-        last_cwd = None
+        return [run["data"] for run in self.runs(number)]
+
+    def runs(self, number, last_cwd=None, now=None):
+        """The segments with their anchor and day, going on from `now`."""
+        done = [now] if now else []
         for entry in self.order:
             if entry["ms"] is None:
                 entry["ms"] = now["end"] if now else 0
-            day = local_day(entry["ms"])
+            day = str(local_day(entry["ms"]))
             stand = self.places.find("stand", entry["cwd"]) if entry["cwd"] else None
             anchor = self._anchor(entry["seen"])
             if anchor is None and stand and entry["cwd"] != last_cwd:
@@ -174,7 +188,7 @@ class Stream:
             for kind, place in marks:
                 counts = data.setdefault(kind, {})
                 counts[str(place)] = counts.get(str(place), 0) + 1
-        return [d["data"] for d in done]
+        return done
 
     @staticmethod
     def _anchor(seen):
@@ -246,6 +260,54 @@ def decide(evidence, start=None):
     for came in reversed(back[1:]):
         path.append(came[path[-1]])
     return path[::-1]
+
+
+def _advance(score, gain):
+    """One step of `decide`, forwards only. The best project stands at zero;
+    the empty name stands for every project not seen yet."""
+    before = dict(score or {"": 0.0})
+    unseen, best = before.get("", 0.0), max(before.values())
+    after = {n: max(before.get(n, unseen), best - SWITCH) + gain.get(n, 0.0)
+             for n in set(before) | set(gain)}
+    top = max(after.values())
+    return {n: round(v - top, 4) for n, v in after.items() if not n or v > after[""]}
+
+
+def follow(records, ctx, state=None):
+    """Take in the next answers of a running session.
+
+    The state holds the scores before the segment in progress, that segment
+    itself and the project they lead to. It is what `decide` would know at
+    this point, no matter in how many portions the answers came.
+    """
+    state = dict(state or {})
+    scores, run = state.get("scores"), state.get("run")
+    places = Places(ctx, ctx.temps, state.get("places") or ())
+    stream = Stream(places, set())
+    for record in records:
+        stream.add(record, time_ms(record.get("timestamp")))
+    runs = stream.runs(0, state.get("cwd"), copy.deepcopy(run))
+    if not runs:
+        return state
+    if stream.order:
+        state["cwd"] = stream.order[-1]["cwd"]
+    for done in runs[:-1]:
+        scores = _advance(scores, gains(done["data"], places.listed, ctx))
+    run = runs[-1]
+
+    now = _advance(scores, gains(run["data"], places.listed, ctx))
+    names = sorted((n for n in now if n), key=lambda n: (-now[n], n != state.get("name"), n))
+    # Only the places of the segment in progress are needed again.
+    used = sorted({int(p) for kind in KINDS for p in run["data"].get(kind) or {}})
+    moved = {str(old): str(new) for new, old in enumerate(used)}
+    data = {"n": run["data"]["n"], "tokens": {}}
+    for kind in KINDS:
+        if run["data"].get(kind):
+            data[kind] = {moved[p]: c for p, c in run["data"][kind].items()}
+    state.update({"scores": scores, "run": dict(run, data=data),
+                  "places": [places.listed[i] for i in used],
+                  "name": names[0] if names else None})
+    return state
 
 
 def projects(record, ctx):

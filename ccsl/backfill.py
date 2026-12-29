@@ -20,7 +20,8 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import attribution, daily_rates, invoices as inv, paths, rules as rules_mod
+from . import (archive, attribution, daily_rates, invoices as inv, paths,
+               rules as rules_mod)
 
 AVERAGE = "*"
 TIME_LIMIT = 120
@@ -236,7 +237,8 @@ def compute(records, ctx, user_rules, archive_start, invoices, rates, cfg,
         # whole history of a large repository would only cost time.
         units[name] = count(repo, emails, since=begin.isoformat() if begin else None)
 
-    measured = attribution.evaluate(records, ctx, [])
+    measured = attribution.evaluate(records, ctx, [],
+                                    prices=archive.derive_prices(records))
     usd_per_project = {p["name"]: p["api_usd"] for p in measured["projects"]}
     units_measured = {name: sum(n for day, n in days.items() if day >= archive_start)
                       for name, days in units.items()}

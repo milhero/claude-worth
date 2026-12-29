@@ -20,13 +20,12 @@ total; read naively, real data lost 278 $ and counted 365 $ twice.
 import json
 import re
 import time
-from datetime import datetime
 from pathlib import Path
 
 from . import locks, paths, timeline
 from . import rules as rules_mod
 from .rules import is_temp, normalize
-from .session_project import COMMAND_FIELD, paths_in_command, unescape
+from .commands import COMMAND_FIELD, paths_in_command, unescape
 
 # Edited and written files. The working directory has its own signal; matching
 # "cwd" here as well would count its parent folder a second time.
@@ -122,15 +121,6 @@ def shorten_command_path(path):
         parts = parts[:-1]
     parts = parts[:COMMAND_DEPTH]
     return anchor + "/".join(parts) if parts else ""
-
-
-def _time_ms(text):
-    if not isinstance(text, str):
-        return None
-    try:
-        return int(datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp() * 1000)
-    except (ValueError, OverflowError, OSError):
-        return None
 
 
 def _num(value):
@@ -307,7 +297,7 @@ def read_session(file, ctx=None, extra=None):
                 continue
         if not isinstance(record, dict) or record.get("type") != "assistant":
             continue
-        ms = _time_ms(record.get("timestamp"))
+        ms = timeline.time_ms(record.get("timestamp"))
         if first_ms is None:
             first_ms = ms
         if ms is not None:

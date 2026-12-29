@@ -78,26 +78,21 @@ def build_status(data, cfg):
 
     if cfg.get("show", {}).get("project"):
         # The status line computes nothing itself, it reads what claude-costs
-        # wrote. Which project is being worked on comes from session_project:
-        # the working directory wanders during a session, the project does not.
+        # wrote and adds what this session spent since. Which project is being
+        # worked on comes from session_project: the files and commands tell,
+        # not the working directory.
         try:
             workspace = data.get("workspace") or {}
             ctx = session_project.context_for_statusline(cfg)
             name = session_project.determine(
                 data.get("session_id"), workspace.get("current_dir"),
                 workspace.get("project_dir"), ctx, transcript=data.get("transcript_path"))
-            entry = project_costs.for_project(name, session=data.get("session_id"))
+            entry = project_costs.running(name, data.get("session_id"), status.cost_usd)
             if entry:
                 status.project = entry.get("name")
-                # What is being produced right now is in cost.total_cost_usd
-                # and gets added, so the value grows while working. The part
-                # of this session already in the summary comes off first.
                 # Without a valid summary the value stays empty: the session
                 # cost alone is no total.
-                if not entry.get("stale"):
-                    status.project_usd = ((entry.get("api_usd") or 0)
-                                          - (entry.get("session_usd") or 0)
-                                          + (status.cost_usd or 0))
+                status.project_usd = entry.get("usd")
         except Exception:
             pass
 
