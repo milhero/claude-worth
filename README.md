@@ -38,7 +38,7 @@ python3 install.py            # on Windows: py install.py; --dry-run and --help 
 
 Both ways write the `statusLine` key and one `Stop` hook into your Claude Code `settings.json` (a backup of the file is kept, its permissions stay) and add a `claude-costs` command to `~/.local/bin` (skip it with `--no-command`). The hook keeps the cost archive growing where no status line runs, as in the Claude desktop app; it only starts the background update and returns at once. An existing status line is only replaced with `--force`, and comes back when you uninstall.
 
-To update: `/plugin marketplace update milhero`, then `/plugin update worth@milhero`. Plugins from other sources than Anthropic's do not update by themselves unless you turn that on for the marketplace in `/plugin`.
+To update, choose **Update marketplace** for `milhero` in the **Marketplaces** tab of `/plugin`; turn auto-update on there to have it done for you.
 
 To remove it, run `python3 install.py --uninstall`, or as a plugin user ask `/worth:setup` to remove it before `/plugin uninstall worth@milhero`. Your data (archive, invoices, rules) stays in `~/.claude/claude-statusline/` until you delete that folder.
 
@@ -123,7 +123,7 @@ Each part can be hidden and shown in the pane, or with a command. It holds for a
 
 ### Continuing after a limit
 
-When a full limit stops a session in the middle of its work, a button appears above the prompt: **Auto-continue tomorrow 07:01**. One press, and this session continues by itself one to two minutes after the reset. The computer stays awake until then and until that work is done. Come back after the reset without having pressed it, and the button says **Continue now**.
+When a full limit stops a session in the middle of its work, a button appears above the prompt: **Auto-continue tomorrow 07:01**. One press, and this session continues by itself one to two minutes after the reset. The computer stays awake until then and until that work is done. Come back after the reset without having pressed it, and the button says **Continue now**. In the terminal, ctrl+x tab and Enter press it, or the command beside it.
 
 To have that without pressing anything, set `"keep_going": true` or turn on the switch in the pane. It is off by default. Then every session a limit stops continues after the reset, and the computer does not fall asleep while a session is at work. The screen may still go dark.
 

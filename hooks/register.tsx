@@ -381,35 +381,37 @@ export const register: Register = on => {
         {gauges.map(percent)}
         {hasContext && context && percent(context)}
         {(hasProject || hasToday) && (
-          <Text size="footnote" dimColor>
-            {worth}
-          </Text>
+          <Box gap="xs" alignItems="center">
+            <Text size="footnote" dimColor>
+              {worth}
+            </Text>
+            <Text size="footnote" tabular>
+              {hasProject ? project : today}
+            </Text>
+          </Box>
         )}
-        {hasProject && (
-          <Text size="footnote" tabular>
-            {project}
-          </Text>
-        )}
-        {hasToday && (
+        {hasProject && hasToday && (
           <Text size="footnote" tabular>
             {today}
           </Text>
         )}
         <Box flexGrow={1} />
-        {(offer ?? now.wake) && (
-          <Text size="footnote" color={offer && !offer.isFree ? LEVEL.crit : 'merged'}>
-            {offer?.text ?? now.wake?.text}
-          </Text>
-        )}
-        {goOn}
-        {cancel}
-        <Button
-          key="details"
-          plain
-          dimColor
-          label={details}
-          onPress={() => $.ui.open({ id: PANE, title: 'Claude Worth' })}
-        />
+        <Box gap="md" alignItems="center">
+          {(offer ?? now.wake) && (
+            <Text size="footnote" color={offer && !offer.isFree ? LEVEL.crit : 'merged'}>
+              {offer?.text ?? now.wake?.text}
+            </Text>
+          )}
+          {goOn}
+          {cancel}
+          <Button
+            key="details"
+            plain
+            dimColor
+            label={details}
+            onPress={() => $.ui.open({ id: PANE, title: 'Claude Worth' })}
+          />
+        </Box>
       </Box>
     )
   })
