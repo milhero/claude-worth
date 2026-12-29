@@ -239,6 +239,8 @@ class Context:
         # Roots resolved when the archive was written. They outlive the
         # folders: a deleted repository still knows where it belonged.
         self.known_roots = dict(known_roots or {})
+        # What timeline.py found out about a place, for this run.
+        self.memo = {}
 
     def git_root(self, path):
         p = normalize(path)
@@ -267,6 +269,17 @@ class Context:
                     continue
             best, folder, length = rest, full, len(root)
         return best, folder
+
+    def project_folder(self, path):
+        """The folder below a project root that a path lies in, or None."""
+        return self._from_roots(normalize(path))[1]
+
+    def is_plain_folder(self, path):
+        """True if only a project root makes this path a project: no rule
+        names it and no repository holds it."""
+        p = normalize(path)
+        root = self.git_root(p)
+        return not self._by_rules(p)[2] and (not root or root in self.neutral)
 
     def _is_memory(self, p):
         parts = p[len(self.claude_projects) + 1:].split("/") \

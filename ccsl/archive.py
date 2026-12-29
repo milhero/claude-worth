@@ -19,10 +19,11 @@ total; read naively, real data lost 278 $ and counted 365 $ twice.
 
 import json
 import re
+import time
 from datetime import datetime
 from pathlib import Path
 
-from . import locks, paths
+from . import locks, paths, timeline
 from . import rules as rules_mod
 from .rules import is_temp, normalize
 from .session_project import COMMAND_FIELD, paths_in_command, unescape
@@ -49,6 +50,35 @@ COMMAND_DEPTH = 6
 WEIGHTS = {"in": 1.0, "out": 5.0, "cache_read": 0.1, "cache_write": 1.25}
 
 AVERAGE = "*"
+
+# Raised when a log yields more than it used to. Logs read by an older version
+# are then read once more, as long as they still exist.
+VERSION = 2
+
+_SPELLING = re.compile(r"(\[[^\]]*\])$|-\d{8}$")
+
+
+def base_model(name):
+    """One name per model: the cost line adds "[1m]" for large contexts or a
+    release date, the answers in the log do not."""
+    before = None
+    while name != before:
+        before, name = name, _SPELLING.sub("", name)
+    return name
+
+
+def price_of(prices, model):
+    """Dollars per weighted token of a model, the average for unknown ones."""
+    return (prices or {}).get(base_model(model)) or (prices or {}).get(AVERAGE)
+
+
+def value(record):
+    """What a session cost: Claude Code's own count plus the work of processes
+    that were killed before they could write theirs. None if unknown."""
+    usd, missing = record.get("usd"), record.get("missing_usd")
+    if not _num(usd):
+        return missing if _num(missing) else None
+    return usd + (missing if _num(missing) else 0.0)
 
 # Fields of the cost line per model and their name in the archive
 MODEL_FIELDS = (("usd", "costUSD"), ("in", "inputTokens"), ("out", "outputTokens"),
@@ -131,6 +161,13 @@ def _lines(files):
                     yield line
         except OSError:
             continue
+
+
+def _numbered_lines(files):
+    """(position of the file, line) over several logs."""
+    for number, name in enumerate(files):
+        for line in _lines([name]):
+            yield number, line
 
 
 def _sum_models(lines):
@@ -231,15 +268,22 @@ def read_session(file, ctx=None, extra=None):
     """
     processes = {}
     session_id = None
-    first_ms = None
+    first_ms = last_ms = None
     signals = Signals(ctx)
     tokens = {}
+    places = timeline.Places(ctx or rules_mod.Context([]), signals.temps)
+    streams = []
+    in_logs = set()
     # One API answer produces several log lines, and each carries the WHOLE
     # usage of that request. Without this set the same tokens count several
     # times; on real data that was a factor of 2.5.
     counted_requests = set()
 
-    for line in _lines([file] + list(extra if extra is not None else subagent_logs(file))):
+    logs = [file] + list(extra if extra is not None else subagent_logs(file))
+    for number, line in _numbered_lines(logs):
+        if len(streams) <= number:
+            streams += [timeline.Stream(places, in_logs)
+                        for _ in range(number + 1 - len(streams))]
         record = None
         if "cost-state" in line:
             # The word alone is not enough: a session talking about the
@@ -263,8 +307,12 @@ def read_session(file, ctx=None, extra=None):
                 continue
         if not isinstance(record, dict) or record.get("type") != "assistant":
             continue
+        ms = _time_ms(record.get("timestamp"))
         if first_ms is None:
-            first_ms = _time_ms(record.get("timestamp"))
+            first_ms = ms
+        if ms is not None:
+            last_ms = max(last_ms or ms, ms)
+        streams[number].add(record, ms)
         message = record.get("message") or {}
         usage = message.get("usage") or {}
         out = usage.get("output_tokens") or 0
@@ -300,6 +348,7 @@ def read_session(file, ctx=None, extra=None):
     lines = list(processes.values())
     if measured:
         models = _sum_models(lines)
+        missing = _missing(tokens, models)
         usd = sum(x["totalCostUSD"] for x in lines)
         starts = [x.get("startTime") for x in lines if _num(x.get("startTime"))]
         begin = first_ms or (min(starts) if starts else None)
@@ -307,6 +356,7 @@ def read_session(file, ctx=None, extra=None):
         # Without a cost line only the counted tokens remain.
         models = {name: dict(values, usd=None) for name, values in tokens.items()}
         usd = None
+        missing = {}
         begin = first_ms
 
     file = Path(file)
@@ -318,6 +368,7 @@ def read_session(file, ctx=None, extra=None):
         # answer on.
         "start_ms": begin or int(file.stat().st_mtime * 1000),
         "first_ms": first_ms,
+        "last_ms": last_ms,
         "usd": usd,
         "estimated": not measured,
         "processes": {k: x["totalCostUSD"] for k, x in processes.items()},
@@ -330,7 +381,31 @@ def read_session(file, ctx=None, extra=None):
         "paths": signals.paths,
         "commands": signals.commands,
         "git_roots": signals.git_roots(),
+        "missing": missing,
+        "places": places.listed,
+        "segments": [s for number, one in enumerate(streams) for s in one.segments(number)],
     }
+
+
+def _missing(counted, measured):
+    """{model: weighted tokens} the log holds beyond the cost lines.
+
+    A process writes its cost when it ends. One that gets killed writes
+    nothing, and when the session is resumed the new process counts from
+    zero: a day of work then showed up as six dollars. The answers of both
+    are in the log, so what the cost lines do not cover is known.
+    """
+    def by_model(models):
+        sums = {}
+        for name, values in models.items():
+            key = base_model(name)
+            sums[key] = sums.get(key, 0.0) + weighted_tokens(values)
+        return sums
+
+    covered = by_model(measured)
+    gaps = {name: round(mass - covered.get(name, 0.0), 1)
+            for name, mass in by_model(counted).items()}
+    return {name: gap for name, gap in gaps.items() if gap > 0}
 
 
 def settle_processes(records):
@@ -388,7 +463,7 @@ def derive_prices(records):
         for model, values in (record.get("models") or {}).items():
             if not isinstance(values, dict) or not _num(values.get("usd")):
                 continue
-            entry = sums.setdefault(model, {"usd": 0.0, "tokens": 0.0})
+            entry = sums.setdefault(base_model(model), {"usd": 0.0, "tokens": 0.0})
             entry["usd"] += values["usd"]
             entry["tokens"] += weighted_tokens(values)
 
@@ -405,7 +480,8 @@ def derive_prices(records):
 
 
 def recompute(records, prices):
-    """Compute the cost of sessions without a cost line from their tokens.
+    """Compute from tokens what no cost line tells: whole sessions without one
+    and the missing part of the others.
 
     Every time, not only the new ones: the prices come from the archive
     itself and get more precise with every measured session.
@@ -415,10 +491,15 @@ def recompute(records, prices):
     done = 0
     for record in records or []:
         if not record.get("estimated"):
+            missing = record.get("missing")
+            if missing:
+                record["missing_usd"] = round(sum(
+                    mass * (price_of(prices, model) or 0.0)
+                    for model, mass in missing.items()), 6)
             continue
         total = 0.0
         for model, values in (record.get("models") or {}).items():
-            price = prices.get(model) or prices.get(AVERAGE)
+            price = price_of(prices, model)
             if price:
                 total += weighted_tokens(values) * price
         if total > 0:
@@ -432,7 +513,7 @@ def _token_mass(record):
                if isinstance(v, dict))
 
 
-SIGNAL_KEYS = ("cwd", "paths", "commands", "git_roots")
+SIGNAL_KEYS = ("cwd", "paths", "commands", "git_roots", "missing", "places", "segments")
 
 
 def should_replace(old, new):
@@ -454,6 +535,8 @@ def should_replace(old, new):
         # The log does not lose lines: whatever it says now is right, also
         # when only the signals changed (a subagent's log grew, say).
         return any(new.get(k) != old.get(k) for k in SIGNAL_KEYS + ("processes", "models"))
+    if new.get("segments") and not old.get("segments"):
+        return _token_mass(new) >= _token_mass(old)
     return _token_mass(new) > _token_mass(old)
 
 
@@ -482,12 +565,17 @@ def _read_state(path):
         return {}
 
 
-def collect(source=None, target=None, ctx=None, state=None, full=False):
+def collect(source=None, target=None, ctx=None, state=None, full=False,
+            again_seconds=None):
     """Add new or changed sessions to the archive.
 
     Files that did not change since the last run are skipped. Sessions whose
     log is already deleted stay as they are: the archive is then their only
     source.
+
+    After an update, unchanged logs are read once more for what the new
+    version keeps. again_seconds limits the time spent on that in one run;
+    the newest logs come first, the rest waits for the next run ("waiting").
     """
     source = Path(source) if source else paths.logs_dir()
     target = Path(target) if target else archive_path()
@@ -496,14 +584,15 @@ def collect(source=None, target=None, ctx=None, state=None, full=False):
     handle = locks.acquire(target.with_name(target.name + ".lock"))
     if handle is None:
         return {"new": 0, "replaced": 0, "recomputed": 0, "skipped": 0,
-                "total": None, "busy": True}
+                "again": 0, "waiting": 0, "total": None, "busy": True}
     try:
         known = {r["session"]: r for r in read(target)}
         before = json.dumps(known, sort_keys=True)
         seen = {} if full else _read_state(state_file)
         now_seen = {}
 
-        new = replaced = skipped = 0
+        new = replaced = skipped = again = waiting = 0
+        work, older = [], []
         folders = sorted(source.iterdir()) if source.exists() else []
         for folder in folders:
             if not folder.is_dir():
@@ -529,24 +618,38 @@ def collect(source=None, target=None, ctx=None, state=None, full=False):
                 if isinstance(before_mark, list) and before_mark[:2] == mark \
                         and len(before_mark) > 2 and before_mark[2] in known:
                     now_seen[str(file)] = before_mark
-                    continue
-                try:
-                    record = read_session(file, ctx, extra)
-                except Exception:
-                    skipped += 1
-                    continue
-                if record is None:
-                    skipped += 1
-                    continue
-                now_seen[str(file)] = mark + [record["session"]]
-                old = known.get(record["session"])
-                if old is not None:
-                    if not should_replace(old, record):
+                    if len(before_mark) > 3 and before_mark[3] == VERSION:
                         continue
-                    replaced += 1
-                else:
-                    new += 1
-                known[record["session"]] = record
+                    older.append((file, extra, mark))
+                    continue
+                work.append((file, extra, mark))
+
+        older.sort(key=lambda job: -job[2][0])
+        begun = time.monotonic()
+        for position, (file, extra, mark) in enumerate(work + older):
+            if position >= len(work):
+                if again and again_seconds is not None \
+                        and time.monotonic() - begun >= again_seconds:
+                    waiting = len(work) + len(older) - position
+                    break
+                again += 1
+            try:
+                record = read_session(file, ctx, extra)
+            except Exception:
+                skipped += 1
+                continue
+            if record is None:
+                skipped += 1
+                continue
+            now_seen[str(file)] = mark + [record["session"], VERSION]
+            old = known.get(record["session"])
+            if old is not None:
+                if not should_replace(old, record):
+                    continue
+                replaced += 1
+            else:
+                new += 1
+            known[record["session"]] = record
 
         # Only once every file is read can processes that wrote into several
         # sessions be recognised. Then sessions without a cost line get their
@@ -564,7 +667,8 @@ def collect(source=None, target=None, ctx=None, state=None, full=False):
         except OSError:
             pass
         return {"new": new, "replaced": replaced, "recomputed": recomputed,
-                "skipped": skipped, "total": len(known), "busy": False}
+                "skipped": skipped, "again": again, "waiting": waiting,
+                "total": len(known), "busy": False}
     finally:
         locks.release(handle)
 

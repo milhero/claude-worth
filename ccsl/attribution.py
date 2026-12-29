@@ -13,7 +13,7 @@ stayed unassigned on real data, with it 1.8.
 import collections
 from datetime import datetime, timedelta, timezone
 
-from . import daily_rates, i18n, invoices as inv
+from . import archive, daily_rates, i18n, invoices as inv, timeline
 
 UNASSIGNED = "Unassigned"
 SOURCES = ("cwd", "paths", "commands")
@@ -61,8 +61,23 @@ def day_of(start_ms):
         return None
 
 
+def bookings(record, ctx, prices=None):
+    """{(day, project): dollars} of one session.
+
+    By its timeline, answer by answer. Sessions archived before there was one
+    are split as a whole and count on the day they started.
+    """
+    booked = timeline.book(record, ctx, prices)
+    if booked is not None:
+        return booked
+    day, usd = day_of(record.get("start_ms")), archive.value(record)
+    if day is None or usd is None:
+        return {}
+    return {(day, name): usd * share for name, share in session_shares(record, ctx).items()}
+
+
 def evaluate(records, ctx, invoices, start=None, end=None, backfill_days=None, rates=None,
-             pricing=None):
+             pricing=None, prices=None):
     """The balance over the given sessions.
 
     backfill_days adds estimated daily values for the time before the
@@ -83,22 +98,22 @@ def evaluate(records, ctx, invoices, start=None, end=None, backfill_days=None, r
     per_session = collections.defaultdict(dict)
 
     for record in records or []:
-        day = day_of((record or {}).get("start_ms"))
-        if day is None or (start and day < start) or (end and day > end):
-            continue
-        usd = record.get("usd")
-        if not isinstance(usd, (int, float)) or isinstance(usd, bool):
-            continue
+        record = record or {}
+        booked = bookings(record, ctx, prices)
+        whole = sum(booked.values())
         duration = record.get("duration_ms") or 0
         api_ms = record.get("api_ms") or 0
-        from_tokens = bool(record.get("estimated"))
+        # The part no cost line covers was computed from tokens.
+        from_tokens = 1.0 if record.get("estimated") else (
+            (record.get("missing_usd") or 0.0) / whole if whole else 0.0)
         sid = record.get("session")
-        for name, share in session_shares(record, ctx).items():
-            value = usd * share
+        for (day, name), value in booked.items():
+            if (start and day < start) or (end and day > end):
+                continue
+            share = value / whole if whole else 1.0 / len(booked)
             per_day[day][name] += value
             api[name] += value
-            if from_tokens:
-                recomputed[name] += value
+            recomputed[name] += value * from_tokens
             hours[name] += duration * share / 3_600_000
             compute[name] += api_ms * share / 3_600_000
             if sid:
