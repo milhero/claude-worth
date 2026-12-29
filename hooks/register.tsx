@@ -17,7 +17,7 @@ const EVERY = 60_000
 // open sessions share one reading.
 const CARD_AFTER = 180
 
-const view = atom({ plugin: 'worth', key: 'view' } as const, null, { shape: 'view-4' })
+const view = atom({ plugin: 'worth', key: 'view' } as const, null, { shape: 'view-5' })
 // When the cache was last kept warm, as a time of day.
 const warmed = atom({ plugin: 'worth', key: 'warmed' } as const, '', { shape: 'warmed-1' })
 
@@ -35,6 +35,7 @@ const NAME = 24
 
 let isAsking = false
 let isWarming = false
+let isWorking = false
 let pause = begun(0, '')
 let queue: Promise<unknown> = Promise.resolve()
 
@@ -105,7 +106,8 @@ async function tick($: EngineInterface): Promise<void> {
     const wake = (await read($, view))?.wake
     const isTime = wake && (await $.clock.now()) >= wake.at
     const answer = await ask($, isTime ? { ask: 'take' } : {})
-    if (answer?.go_on) {
+    // A session at work goes on already; the prompt would only wait for its end.
+    if (answer?.go_on && !isWorking) {
       void $.prompt.submit({ text: answer.go_on }).catch(() => {})
     }
   } catch {
@@ -132,6 +134,14 @@ async function warm($: EngineInterface): Promise<void> {
     // The cache runs out, as it does without us.
   } finally {
     isWarming = false
+  }
+}
+
+/** No limit holds the session any more: it works again, or it is done. */
+async function settle($: EngineInterface): Promise<void> {
+  const now = await read($, view)
+  if (now?.offer || now?.wake?.isLimit) {
+    await ask($, { ask: 'settle' })
   }
 }
 
@@ -167,6 +177,10 @@ export const register: Register = on => {
   })
 
   on('turn.start', async ($, e, next) => {
+    if (e.agentId !== undefined) {
+      return next(e)
+    }
+    isWorking = true
     void tick($) // the computer stays awake from the first second of work
     void beginPause($).catch(() => {})
 
@@ -174,6 +188,13 @@ export const register: Register = on => {
   })
 
   on('turn.complete', async ($, e, next) => {
+    if (e.agentId !== undefined) {
+      return next(e)
+    }
+    isWorking = false
+    if (e.reason !== 'error') {
+      void settle($).catch(() => {})
+    }
     void beginPause($).catch(() => {})
     void tick($) // what this turn cost shows at once
 
@@ -190,9 +211,10 @@ export const register: Register = on => {
   })
 
   on('prompt.submit', async ($, e, next) => {
-    // Whoever goes on by hand needs no reminder of the limit any more.
-    if (e.origin.kind !== 'plugin' && (await read($, view))?.wake?.isLimit) {
-      void ask($, { ask: 'wake', args: 'off' }).catch(() => {})
+    // Whoever goes on by hand needs no reminder of the limit any more. Should
+    // it stop the session again, that is a new stop.
+    if (e.origin.kind !== 'plugin') {
+      void settle($).catch(() => {})
     }
 
     return next(e)
@@ -213,28 +235,64 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    // The terminal has the status line already.
-    const now = e.surface === 'terminal' || e.props.hasSurvey ? null : await read($, view)
-    if (!now || (!now.plan && !now.gauges.length && !now.today)) {
+    const now = e.props.hasSurvey ? null : await read($, view)
+    if (!now) {
       return next(e)
     }
     const { Box, Button, Text } = $.ui.resolve(e)
+    const { words } = now
+    const goOn = now.offer && (
+      <Button
+        key="go-on"
+        label={words.offer ?? 'Go on after the reset'}
+        onPress={() => ask($, { ask: 'wake', args: 'reset' })}
+      />
+    )
+    const cancel = now.wake && (
+      <Button
+        key="cancel-wake"
+        dimColor
+        label={words.cancel ?? 'Cancel'}
+        onPress={() => ask($, { ask: 'wake', args: 'off' })}
+      />
+    )
+    if (e.surface === 'terminal') {
+      // The status line has the numbers; only what waits for a reset is said here.
+      if (!goOn && !cancel) {
+        return next(e)
+      }
+
+      return (
+        <Box gap="md">
+          <Text {...(goOn ? { color: LEVEL.crit } : { color: 'merged' })}>
+            {goOn ? words.stopped : now.wake?.text}
+          </Text>
+          {goOn || cancel}
+          {goOn && e.props.bodyColumns >= 76 && <Text dimColor>/worth wake reset</Text>}
+        </Box>
+      )
+    }
+    if (!now.plan && !now.gauges.length && !now.today && !goOn && !cancel) {
+      return next(e)
+    }
     const gauges = now.show.limits ? now.gauges : []
     const resets = new Set(gauges.map(one => one.reset).filter(Boolean))
     const fullest = [...gauges].sort((a, b) => b.percent - a.percent)[0]
     // One reset time is enough: the common one, or that of the fullest window.
     const reset = (resets.size === 1 ? [...resets][0] : fullest?.reset) ?? ''
-    const details = now.words.details ?? 'Details'
+    const details = words.details ?? 'Details'
     const name = now.project?.name ?? ''
     const short = name.length > NAME ? `${name.slice(0, NAME - 1)}…` : name
     const project = now.show.project && now.project ? `${short} ${now.project.usd}` : ''
     const today = now.show.today && now.today ? `${now.today.total} ${now.today.label}` : ''
     const context = now.show.context ? now.context : null
 
-    // Plan, limits and the button always stand. The rest comes in this order
+    // Plan, limits and the buttons always stand. The rest comes in this order
     // for as long as there is room; a gap is two columns wide.
     const wide = (text: string) => (text ? text.length + 2 : 0)
     let room = e.props.bodyColumns - wide(now.plan ?? '') - wide(details)
+    room -= goOn ? wide(words.offer ?? '') + 2 : 0
+    room -= cancel ? wide(words.cancel ?? '') + 2 + wide(now.wake?.text ?? '') : 0
     room -= gauges.reduce((sum, one) => sum + wide(`${one.label} ${one.percent} %`), 0)
     const fits = (columns: number) => {
       const isIn = columns > 0 && columns <= room
@@ -242,7 +300,6 @@ export const register: Register = on => {
 
       return isIn
     }
-    const hasWake = fits(wide(now.wake?.text ?? ''))
     const hasProject = fits(wide(project))
     const hasToday = fits(wide(today))
     const hasContext = fits(context ? wide(`${context.label} ${context.percent} %`) : 0)
@@ -265,7 +322,7 @@ export const register: Register = on => {
     )
 
     return (
-      <Box gap="md" alignItems="center">
+      <Box gap="md" alignItems="center" flexWrap="wrap">
         {now.plan && (
           <Text size="footnote" weight="semibold" color="merged">
             {now.plan}
@@ -288,12 +345,14 @@ export const register: Register = on => {
             {today}
           </Text>
         )}
-        {hasWake && (
+        <Box flexGrow={1} />
+        {cancel && (
           <Text size="footnote" color="merged">
             {now.wake?.text}
           </Text>
         )}
-        <Box flexGrow={1} />
+        {cancel}
+        {goOn}
         <Button
           key="details"
           plain
@@ -414,6 +473,17 @@ export const register: Register = on => {
           <Text size="footnote" dimColor>
             {now.keep_going ? words.going_on : words.going_off}
           </Text>
+          {now.offer && (
+            <Box justifyContent="space-between" alignItems="center">
+              <Text color={LEVEL.crit}>{words.stopped}</Text>
+              <Button
+                key="go-on"
+                variant="primary"
+                label={words.offer ?? 'Go on after the reset'}
+                onPress={() => ask($, { ask: 'wake', args: 'reset' })}
+              />
+            </Box>
+          )}
           {now.wake && (
             <Box justifyContent="space-between" alignItems="center">
               <Text color="merged">{now.wake.text}</Text>

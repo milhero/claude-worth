@@ -113,19 +113,23 @@ Each part can be hidden and shown in the pane, or with a command. It holds for a
 
 ### Going on after a limit
 
-Off by default. With `"keep_going": true`, or the switch in the pane:
+When a full limit stops a session in the middle of its work, a button appears above the prompt, in the app and in the terminal: **Go on after the reset**. One press, and this session goes on by itself about a minute after the reset. The computer stays awake until then, except on battery.
 
+To have that without pressing anything, set `"keep_going": true` or turn on the switch in the pane. It is off by default. Then:
+
+- Every session a limit stops goes on after the reset.
 - The computer does not fall asleep while a session is at work. The screen may still go dark.
-- A session that ran into a full limit goes on by itself about a minute after the reset. The prompt it gets is marked as coming from claude-worth. Writing a prompt yourself before that cancels it.
 
-A time can also be booked by hand, whatever the setting:
+Only unfinished work is taken up again. A session that came to its end is left alone, and so is one you wrote to yourself in the meantime. The prompt a session gets is marked as coming from claude-worth.
+
+The same by command, and at a time of your choice:
 
 | Command | Effect |
 | --- | --- |
-| `/worth wake 3 min`, `/worth wake 07:05` | This session goes on then |
-| `/worth wake reset` | It goes on after the next reset of the fullest limit |
+| `/worth wake reset` | The button: this session goes on after the reset, unless it is done before |
+| `/worth wake 3 min`, `/worth wake 07:05` | This session goes on then, in any case |
 | `/worth wake off` | Nothing is booked any more |
-| `/worth continue on`, `/worth continue off` | The switch |
+| `/worth continue on`, `/worth continue off` | The switch, for all sessions |
 | `/worth warm on`, `/worth warm off` | Keeping the cache warm, see below |
 
 ### Keeping the cache warm

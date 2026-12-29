@@ -248,8 +248,92 @@ class TestGoingOn(Desk):
         wait = said["wake"]["at"] / 1000 - SOON.timestamp()
         self.assertTrue(awake.AFTER_RESET <= wait < awake.AFTER_RESET + awake.SPREAD)
 
+    def test_all_full_windows_have_to_reset(self):
+        late = SOON + timedelta(days=2)
+        said = self.ask(ask="wake", args="reset", usage={"plan": {
+            "status": "ok", "plan": "Ultra", "windows": [
+                {"label": "5-hour limit", "percentUsed": 100, "resetsAt": RESET},
+                {"label": "Weekly · all models", "percentUsed": 100,
+                 "resetsAt": late.strftime("%Y-%m-%dT%H:%M:%SZ")}]}})
+        self.assertGreater(said["wake"]["at"] / 1000, late.timestamp())
+
+    def stopped(self):
+        return self.ask(usage=self.FULL, ask="limit")
+
+    def test_a_stopped_session_is_offered_to_go_on(self):
+        drawn = self.stopped()
+        self.assertEqual((drawn["offer"], drawn["wake"]), (True, None))
+        # Nobody has said yes yet: nothing is held awake, nothing begins.
+        self.awake.assert_not_called()
+        self.assertEqual(awake.all_booked(going=False), [])
+        drawn = self.ask(ask="wake", args="reset")
+        self.assertFalse(drawn["offer"])
+        self.assertTrue(drawn["wake"]["isLimit"])
+        self.awake.assert_called_once_with()
+        self.assertFalse(self.ask(ask="wake", args="off")["offer"])
+
+    def pass_the_reset(self, going):
+        path = awake._booking("s")
+        path.write_text(json.dumps(dict(json.loads(path.read_text(encoding="utf-8")),
+                                        at=time.time() - 1)), encoding="utf-8")
+        drawn = self.ask()
+        self.assertFalse(drawn["offer"])
+        return "go_on" in self.ask(ask="take")
+
+    def test_an_offer_nobody_took_starts_nothing(self):
+        self.stopped()
+        self.assertFalse(self.pass_the_reset(False))
+        # Switched on after the reset, old stops stay what they are.
+        self.stopped()
+        path = awake._booking("s")
+        path.write_text(json.dumps(dict(json.loads(path.read_text(encoding="utf-8")),
+                                        at=time.time() - 1)), encoding="utf-8")
+        self.assertIsNone(self.ask(ask="keep_going", args="on")["wake"])
+        self.assertNotIn("go_on", self.ask(ask="take"))
+
+    def test_the_switch_reaches_sessions_that_wait_already(self):
+        self.stopped()
+        drawn = self.ask(ask="keep_going", args="on")
+        self.assertTrue(drawn["wake"] and not drawn["offer"])
+        drawn = self.ask(ask="keep_going", args="off")
+        self.assertTrue(drawn["offer"] and not drawn["wake"])
+        self.assertFalse(self.pass_the_reset(False))
+        # What the person asked for does not hang on the switch.
+        self.stopped()
+        self.ask(ask="wake", args="reset")
+        self.ask(ask="keep_going", args="on")
+        self.assertIsNotNone(self.ask(ask="keep_going", args="off")["wake"])
+        self.assertTrue(self.pass_the_reset(False))
+
+    def test_a_finished_session_is_left_alone(self):
+        for going, by_hand in ((True, False), (False, True), (False, False)):
+            self.ask(ask="keep_going", args="on" if going else "off")
+            self.stopped()
+            if by_hand:
+                self.ask(ask="wake", args="reset")
+            drawn = self.ask(ask="settle")
+            self.assertEqual((drawn["offer"], drawn["wake"]), (False, None), (going, by_hand))
+            self.assertEqual(awake.all_booked(going=going), [])
+            if awake.booked("s"):
+                self.assertFalse(self.pass_the_reset(going))
+
+    def test_what_was_asked_for_holds_when_the_limit_stops_it_again(self):
+        self.ask(usage=CARD, ask="wake", args="reset")
+        self.assertIsNone(self.ask(ask="settle")["wake"])
+        self.assertIsNotNone(self.stopped()["wake"])
+
+    def test_a_time_of_the_person_holds_also_for_a_finished_session(self):
+        self.ask(ask="wake", args="3 min")
+        self.assertIsNotNone(self.ask(ask="settle")["wake"])
+        # Before the reset it would only meet the limit again, so it moves.
+        self.assertGreater(self.stopped()["wake"]["at"] / 1000, SOON.timestamp())
+        late = SOON.timestamp() + 7200
+        awake.book("s", late, "go")
+        self.assertAlmostEqual(self.stopped()["wake"]["at"] / 1000, late, delta=1)
+
     def test_a_limit_books_only_when_wanted_and_only_when_full(self):
-        self.assertIsNone(self.ask(usage=self.FULL, ask="limit")["wake"])
+        self.assertIsNone(self.stopped()["wake"])
+        awake.cancel("s")
         self.assertTrue(self.ask(ask="keep_going", args="on")["keep_going"])
         self.assertIsNone(self.ask(usage=CARD, ask="limit")["wake"])
         self.assertIsNotNone(self.ask(usage=self.FULL, ask="limit")["wake"])

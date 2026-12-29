@@ -5,10 +5,11 @@ the session knows, as JSON on stdin, and gets back finished words:
 
     in:  {"session", "cwd", "project_dir", "transcript", "cost", "agents", "context",
           "usage": <the app's usage card>, "rate_limits": [...],
-          "ask": "" | "take" | "wake" | "limit" | "show" | "keep_going" | "keep_warm",
+          "ask": "" | "take" | "wake" | "limit" | "settle" | "show" | "keep_going" |
+                 "keep_warm",
           "args": "3 min"}
-    out: {"plan", "gauges", "project", "today", "context", "agents", "wake", "show",
-          "keep_going", "keep_warm", "words",
+    out: {"plan", "gauges", "project", "today", "context", "agents", "wake", "offer",
+          "show", "keep_going", "keep_warm", "words",
           "say": <answer to a command>, "go_on": <prompt whose time has come>}
 
 Everything here runs in a short-lived process and never touches the network;
@@ -16,6 +17,7 @@ lookups go to the background like those of the status line.
 """
 
 import json
+import time
 import zlib
 from datetime import datetime, timezone
 
@@ -47,12 +49,19 @@ i18n.add({
                      "Sag, was: /worth show limits, project, today oder context, dazu on "
                      "oder off."),
     "dt_going": ("Go on by itself", "Von selbst weiterarbeiten"),
-    "dt_going_on": ("On: the computer stays awake while sessions work, and after a limit they "
-                    "go on once it resets.",
-                    "An: Der Rechner bleibt wach, solange Sitzungen arbeiten. Nach einem Limit "
-                    "geht es weiter, sobald es zurückgesetzt ist."),
-    "dt_going_off": ("Off: after a limit, a session waits for you.",
-                     "Aus: Nach einem Limit wartet eine Sitzung auf dich."),
+    "dt_going_on": ("On: the computer stays awake while sessions work. A session the limit "
+                    "stops in the middle of its work goes on once it resets. Finished ones "
+                    "are left alone.",
+                    "An: Der Rechner bleibt wach, solange Sitzungen arbeiten. Stoppt das Limit "
+                    "eine Sitzung mitten in der Arbeit, macht sie weiter, sobald es "
+                    "zurückgesetzt ist. Fertige Sitzungen bleiben in Ruhe."),
+    "dt_going_off": ("Off: a session the limit stops waits for you. A button above the prompt "
+                     "then lets just that one go on after the reset.",
+                     "Aus: Stoppt das Limit eine Sitzung, wartet sie auf dich. Über dem "
+                     "Eingabefeld steht dann ein Knopf, mit dem nur diese eine weitermacht, "
+                     "sobald es zurückgesetzt ist."),
+    "dt_stopped": ("Stopped by the limit", "Vom Limit gestoppt"),
+    "dt_offer": ("Go on after the reset", "Weiter, sobald frei"),
     "dt_warm": ("Keep the cache warm", "Zwischenspeicher warm halten"),
     "dt_warm_on": ("On: in a pause of up to {n} hours, Claude keeps the conversation at hand. "
                    "Your next message then costs less of your limits.",
@@ -66,8 +75,9 @@ i18n.add({
     "dt_turn_off": ("Turn off", "Ausschalten"),
     "dt_wake": ("goes on {when}", "weiter {when}"),
     "dt_cancel": ("Cancel", "Abbrechen"),
-    "dt_booked": ("This session goes on {when}. The computer stays awake until then.",
-                  "Diese Sitzung arbeitet {when} weiter. Der Rechner bleibt bis dahin wach."),
+    "dt_booked": ("This session goes on {when}.", "Diese Sitzung arbeitet {when} weiter."),
+    "dt_held": (" The computer stays awake until then, except on battery.",
+                " Der Rechner bleibt bis dahin wach, außer im Akkubetrieb."),
     "dt_cancelled": ("Nothing is booked any more.", "Es ist nichts mehr vorgemerkt."),
     "dt_none": ("Nothing is booked.", "Es ist nichts vorgemerkt."),
     "dt_help": ("Say when: /worth wake 3 min, /worth wake 07:05, /worth wake reset "
@@ -166,12 +176,18 @@ def _wanted(word, held):
 def ask(what, args, session, windows, lang, env=None):
     """Carry out a command. {"say": ...} for the person, {"go_on": ...} for Claude."""
     args = str(args or "").strip().lower()
+    going = bool(config.load(env=env).get("keep_going"))
     if what == "take":
-        found = awake.take(session, env=env)
+        found = awake.take(session, env=env, going=going)
         return {"go_on": found["text"]} if found else {}
+    if what == "settle":
+        awake.settle(session, env)
+        return {}
     if what in SWITCHES:
         on = _wanted(args, config.load(env=env).get(what))
         switch(what, on, env)
+        if what == "keep_going":
+            awake.switched(on, env=env)
         hours = "{:g}".format(warm_hours(config.load(env=env)))
         return {"say": i18n.t(SWITCHES[what] + ("_on" if on else "_off"), lang, n=hours)}
     if what == "show":
@@ -184,9 +200,12 @@ def ask(what, args, session, windows, lang, env=None):
                               what=i18n.t("dt_show_" + part, lang))}
     if what == "limit":
         # Only a full window is a reason to wait. Other refusals are not ours.
-        at = awake.after_reset(windows, spread=_spread(session))
-        if at and config.load(env=env).get("keep_going"):
-            awake.book(session, at, i18n.t("dt_after_limit", lang), env, limit=True)
+        at, held = awake.after_reset(windows, spread=_spread(session)), awake.booked(session, env)
+        asked = bool(held) and held.get("by", "person") == "person" and held["at"] > time.time()
+        if at and not (asked and not held.get("limit") and held["at"] >= at):
+            # Before the reset the person's own time would only meet the limit again.
+            awake.book(session, at, i18n.t("dt_after_limit", lang), env, limit=True,
+                       by="person" if asked else "setting" if going else None)
         return {}
     if what != "wake":
         return {}
@@ -194,19 +213,24 @@ def ask(what, args, session, windows, lang, env=None):
         gone = awake.cancel(session, env)
         return {"say": i18n.t("dt_cancelled" if gone else "dt_none", lang)}
     if args == "reset":
-        # The fullest window is the one that will stop the work.
+        # All full windows have to reset. Without one, the fullest is the one
+        # that will stop the work.
         ahead = [w for w in windows if w.get("resets_at")]
         fullest = max(ahead, key=lambda w: w["percent"]) if ahead else None
-        at = awake.after_reset([dict(fullest, percent=100)], spread=_spread(session)) \
-            if fullest else None
+        at = awake.after_reset(windows, spread=_spread(session)) or (
+            awake.after_reset([dict(fullest, percent=100)], spread=_spread(session))
+            if fullest else None)
         if not at:
             return {"say": i18n.t("dt_no_reset", lang)}
     else:
         at = awake.parse_time(args)
     if not at:
         return {"say": i18n.t("dt_help", lang)}
-    awake.book(session, at, i18n.t("dt_go_on", lang), env)
-    return {"say": i18n.t("dt_booked", lang, when=_when(at, lang))}
+    is_reset = args == "reset"
+    awake.book(session, at, i18n.t("dt_after_limit" if is_reset else "dt_go_on", lang), env,
+               limit=is_reset)
+    return {"say": i18n.t("dt_booked", lang, when=_when(at, lang))
+            + (i18n.t("dt_held", lang) if awake.is_held() else "")}
 
 
 def _note_cost(data, cfg, env):
@@ -262,7 +286,7 @@ def drawing(state, windows, session, cfg, env=None):
               "show": {part: bool(cfg["desktop"][part]) for part in LINE},
               "project": _project(state.get("project"), lang),
               "context": _context(state.get("context"), limits, lang),
-              "today": None, "agents": "", "wake": None, "card_age": None}
+              "today": None, "agents": "", "wake": None, "offer": False, "card_age": None}
     age = cache.age(live.reading_path(env))
     if age is not None and cache.belongs(live.reading_path(env), account.hosted(env)):
         # In steps of a minute: the mod redraws whenever something changes.
@@ -280,7 +304,9 @@ def drawing(state, windows, session, cfg, env=None):
     if running:
         result["agents"] = i18n.t("dt_agent" if running == 1 else "dt_agents", lang, n=running)
     booked = awake.booked(session, env) if session else None
-    if booked:
+    if booked and awake.offered(booked, result["keep_going"]):
+        result["offer"] = True
+    elif booked and awake.counts(booked, result["keep_going"]):
         when = _when(booked["at"], lang)
         result["wake"] = {"at": int(booked["at"] * 1000), "isLimit": bool(booked.get("limit")),
                           "text": i18n.t("dt_wake", lang, when=when) if when else "…"}
@@ -288,7 +314,7 @@ def drawing(state, windows, session, cfg, env=None):
     result["words"] = {name: i18n.t("dt_" + name, lang, n=hours) for name in (
         "details", "title", "limits", "spent", "no_today", "no_limits", "going", "going_on",
         "going_off", "warm", "warm_on", "warm_off", "warmed", "turn_on", "turn_off", "cancel",
-        "line", "show", "hide", *("show_" + part for part in LINE))}
+        "stopped", "offer", "line", "show", "hide", *("show_" + part for part in LINE))}
     return result
 
 
@@ -313,7 +339,8 @@ def answer(data, cfg, env=None, spawn_awake=None, spawn_refresh=None):
     more = {"plan": known["plan"], "project": project, "context": data.get("context")}
     result = dict(drawing(dict(state, **more), known["windows"], session, cfg, env), **said)
     try:
-        if awake.all_booked(env=env) or (cfg.get("keep_going") and processes.busy_sessions(env)):
+        going = bool(cfg.get("keep_going"))
+        if awake.all_booked(env=env, going=going) or (going and processes.busy_sessions(env)):
             (spawn_awake or awake.spawn)()
         who = account.identity(env)
         lookup = cfg.get("live_lookup") and account.token_fits(env) and (

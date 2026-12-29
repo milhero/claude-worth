@@ -27,6 +27,8 @@ export type View = {
   show: Record<Part, boolean>
   agents: string
   wake: { at: number; text: string; isLimit: boolean } | null
+  /** The limit stopped this session, and nobody has said yet that it is to go on. */
+  offer: boolean
   keep_going: boolean
   /** For how many hours of a pause the prompt cache is kept warm; 0 is off. */
   keep_warm: number

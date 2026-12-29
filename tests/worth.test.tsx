@@ -46,6 +46,7 @@ const DRAWN = {
   show: { limits: true, project: true, today: true, context: false },
   agents: '3 Agenten arbeiten',
   wake: null as null | { at: number; text: string; isLimit: boolean },
+  offer: false,
   keep_going: false,
   keep_warm: 0,
   card_age: 0,
@@ -54,6 +55,8 @@ const DRAWN = {
     turn_on: 'Einschalten',
     turn_off: 'Ausschalten',
     cancel: 'Abbrechen',
+    stopped: 'Vom Limit gestoppt',
+    offer: 'Weiter, sobald frei',
     warm_on: 'An.',
     warmed: 'Zuletzt um',
     show: 'Einblenden',
@@ -300,6 +303,88 @@ test('a booked time is handed in once, when it has come', async ($, on) => {
   expect(submitted).toEqual(['Mach weiter'])
   await clock.advance(300_000)
   expect(submitted).toEqual(['Mach weiter'])
+})
+
+/** Python's part of it: stopped, asked to go on, settled. */
+function limited(on: On, start: 'free' | 'offer' | 'wake' = 'offer') {
+  let now = start
+  const made = world(on, q => {
+    if (q.ask === 'limit') {
+      now = 'offer'
+    } else if (q.ask === 'settle' || (q.ask === 'wake' && q.args === 'off')) {
+      now = 'free'
+    } else if (q.ask === 'wake') {
+      now = 'wake'
+    }
+
+    return {
+      ...DRAWN,
+      offer: now === 'offer',
+      wake: now === 'wake' ? { at: START_AT + HOUR, text: 'weiter morgen 07:01', isLimit: true } : null,
+    }
+  })
+  on('classic.StopFailure', () => ({}) as never)
+  on('turn.start', ($, e) => ({ turnId: e.turnId }))
+  on('turn.complete', ($, e) => ({ text: e.answer }) as never)
+
+  return made
+}
+
+test('a session the limit stopped goes on after one press, in the app and in the terminal', async ($, on) => {
+  const { clock, asked } = limited(on)
+  await $.session.start(START)
+  await clock.advance(1_500)
+  for (const surface of ['desktop', 'terminal'] as const) {
+    const ui = await $.ui.mount({ ...BAND, surface })
+    expect((await ui.find({ key: 'go-on' }))?.text).toBe('Weiter, sobald frei')
+    await ui.press({ key: 'go-on' })
+    expect(asked.at(-1)).toMatchObject({ ask: 'wake', args: 'reset' })
+    expect(await ui.find({ type: 'Text', text: /weiter morgen 07:01/ })).toBeDefined()
+    expect(await ui.find({ key: 'go-on' })).toBeUndefined()
+    await ui.press({ key: 'cancel-wake' })
+    expect(asked.at(-1)).toMatchObject({ ask: 'wake', args: 'off' })
+    expect(await ui.find({ type: 'Text', text: /weiter morgen/ })).toBeUndefined()
+    await ui.unmount()
+    await $.classic.StopFailure({ error: 'rate_limit' } as never)
+  }
+})
+
+test('a session that finished is no longer waited for; one the limit stopped is', async ($, on) => {
+  const { clock, asked } = limited(on, 'wake')
+  await $.session.start(START)
+  await clock.advance(1_500)
+  const settled = () => asked.filter(q => q.ask === 'settle').length
+  const end = { answer: '', durationMs: 1, isAborted: false, turnId: 't' }
+  await $.turn.complete({ ...end, reason: 'error' } as never)
+  await $.turn.complete({ ...end, reason: 'answer', agentId: 'helper' } as never)
+  await clock.advance(1_000)
+  expect(settled()).toBe(0)
+  await $.turn.complete({ ...end, reason: 'answer' } as never)
+  await clock.advance(1_000)
+  expect(settled()).toBe(1)
+  await $.turn.complete({ ...end, reason: 'answer' } as never)
+  await clock.advance(1_000)
+  expect(settled()).toBe(1)
+})
+
+test('a session at work is not told to go on', async ($, on) => {
+  let isBooked = true
+  const { clock, submitted } = world(on, q => {
+    isBooked &&= q.ask !== 'take'
+
+    return {
+      ...DRAWN,
+      ...(q.ask === 'take' ? { go_on: 'Mach weiter' } : {}),
+      wake: isBooked ? { at: START_AT + 60_000, text: 'weiter 17:03', isLimit: false } : null,
+    }
+  })
+  on('turn.start', ($, e) => ({ turnId: e.turnId }))
+  await $.session.start(START)
+  await clock.advance(1_500)
+  await $.turn.start({ text: 'los', turnId: 't' } as never)
+  await clock.advance(120_000)
+  expect(isBooked).toBe(false)
+  expect(submitted).toEqual([])
 })
 
 test('a limit is reported with a fresh card, other errors are not', async ($, on) => {

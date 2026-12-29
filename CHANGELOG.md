@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.0
+
+- When a limit stops a session, a button above the prompt lets it go on after the reset, in the desktop app and in the terminal. Until now that took the switch for all sessions or a command.
+- Finished sessions are left alone more strictly: a session that went on in another way and came to its end before the reset is no longer woken, nor is one that is at work already.
+- Turning the switch off also frees sessions that were waiting because of it; turning it on takes in those a limit holds at that moment.
+- With several limits full at once, `/worth wake reset` waits for the last of them.
+
 ## 1.5.0
 
 - The line in the desktop app names the project being worked on and what it is worth so far, the same amount as in the status line of the terminal. The pane has it to the cent.

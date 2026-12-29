@@ -5,7 +5,9 @@ computer is awake then. So two things are kept here:
 
 * Booked times. One small file per session says when it goes on and with which
   words. The mod inside the session (hooks/register.tsx) hands them in when the
-  time has come; taking a booking removes it, so it is used once.
+  time has come; taking a booking removes it, so it is used once. A session
+  the limit stopped has one too when nobody asked for it yet: it is only the
+  offer to go on, and holds nothing awake.
 * A single background process. It holds the computer awake while a session is
   at work or a time is booked, and ends by itself when neither is left. Only
   the system is held, the screen may go dark.
@@ -60,10 +62,55 @@ def _load(path):
         return None
 
 
-def book(session, at, text, env=None, limit=False):
-    """limit: booked because of a full window, not by the person."""
-    paths.write_atomic(_booking(session, env), json.dumps(
-        {"session": session, "at": at, "text": text, "limit": limit}, ensure_ascii=False))
+def book(session, at, text, env=None, limit=False, by="person"):
+    """Note when a session goes on.
+
+    limit: it waits for a reset, and only while its work is unfinished. A time
+    the person named holds in any case.
+    by: "person", "setting" (keep_going), or None for an offer nobody took yet.
+    """
+    _write(session, {"session": session, "at": at, "text": text, "limit": limit, "by": by}, env)
+
+
+def _write(session, booking, env=None):
+    paths.write_atomic(_booking(session, env), json.dumps(booking, ensure_ascii=False))
+
+
+def counts(booking, going):
+    """Whether it wakes the session. going: the setting keep_going, as it is now."""
+    by = booking.get("by", "person")
+    return not booking.get("done") and (by == "person" or (by == "setting" and going))
+
+
+def offered(booking, going, now=None):
+    """Whether the limit stopped the session and nobody has said yet to go on."""
+    return bool(booking.get("limit") and not booking.get("done")
+                and booking["at"] > (now or time.time()) and not counts(booking, going))
+
+
+def settle(session, env=None):
+    """The session is at work again or came to its end: no limit holds it now.
+
+    What the person asked for stays noted, for the case that it is stopped again.
+    """
+    found = booked(session, env)
+    if not found or not found.get("limit"):
+        return
+    if found.get("by", "person") == "person":
+        _write(session, dict(found, done=True), env)
+    else:
+        cancel(session, env)
+
+
+def switched(on, now=None, env=None):
+    """keep_going was changed: sessions a limit holds follow, those of the person do not."""
+    now = now or time.time()
+    for path in bookings_dir(env).glob("*.json"):
+        found = _load(path)
+        if found and found.get("limit") and found.get("by", "person") != "person":
+            # A reset that has passed is over: nobody expects work to begin now.
+            by = "setting" if on and found["at"] > now else None
+            paths.write_atomic(path, json.dumps(dict(found, by=by), ensure_ascii=False))
 
 
 def booked(session, env=None):
@@ -78,7 +125,7 @@ def cancel(session, env=None):
         return False
 
 
-def take(session, now=None, env=None):
+def take(session, now=None, env=None, going=True):
     """The booking whose time has come, removed so nobody takes it twice."""
     path, found = _booking(session, env), booked(session, env)
     if not found or found["at"] > (now or time.time()):
@@ -89,10 +136,10 @@ def take(session, now=None, env=None):
         mine.unlink()
     except OSError:
         return None
-    return found
+    return found if counts(found, going) else None
 
 
-def all_booked(now=None, env=None):
+def all_booked(now=None, env=None, going=True):
     """The times still worth waiting for."""
     now, times = now or time.time(), []
     for path in bookings_dir(env).glob("*.json"):
@@ -104,7 +151,7 @@ def all_booked(now=None, env=None):
                 path.unlink()
             except OSError:
                 pass
-        elif found["at"] >= now - PICK_UP:
+        elif found["at"] >= now - PICK_UP and counts(found, going):
             times.append(found["at"])
     return sorted(times)
 
@@ -207,6 +254,11 @@ class Mac:
         return "'Battery Power'" in out
 
 
+def is_held():
+    """Whether this system can be kept awake at all."""
+    return sys.platform in ("win32", "darwin")
+
+
 def system():
     """The way this system is held awake, or None where there is none."""
     if sys.platform == "win32":
@@ -238,8 +290,9 @@ def run(keep_going, env=None, machine=None, clock=time.time, sleep=time.sleep):
     try:
         while True:
             now = clock()
-            times = all_booked(now, env)
-            working = keep_going() and bool(processes.busy_sessions(env))
+            going = bool(keep_going())
+            times = all_booked(now, env, going)
+            working = going and bool(processes.busy_sessions(env))
             if working or times:
                 needed_at = now
             hold = wanted(working, times, machine.on_battery()) or \
