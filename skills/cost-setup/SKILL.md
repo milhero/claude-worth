@@ -26,6 +26,8 @@ Projects are detected automatically: the git repository a path lives in, worktre
 
 Ask the user to confirm, then write the rules file named in `rules.path` (format: `{"rules": [{"prefix": "...", "project": "...", "rank": "project|secondary|neutral"}]}`; the longest prefix wins, `~` is allowed, a prefix ending in `-` matches the start of a folder name).
 
+Test benches, clones and side folders are shown under their main project. Run `costs --families`, show the user the list with its reasons and ask what is wrong or missing. Correct it with `"parent"` in the rule of the part: a project name puts it there, `""` keeps it apart.
+
 If `git_author_emails` is empty or misses addresses the user commits with, add them as `"git_author_emails": [...]` in `config.json`. Only the user's own commits count for the estimate of the time before the archive.
 
 ## 4. Subscription invoices

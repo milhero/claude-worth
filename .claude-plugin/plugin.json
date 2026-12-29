@@ -1,7 +1,7 @@
 {
   "name": "worth",
   "displayName": "claude-worth",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "What your Claude Code work is worth: cost per project against your subscription, and weekly, model and five-hour limits always visible in the status line.",
   "author": {
     "name": "milhero",

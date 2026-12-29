@@ -156,10 +156,11 @@ def tiers(light):
 def costs(light):
     """The cost report on invented projects, as `claude-costs` prints it."""
     projects = [
-        ("aurora", 14820.50, 372.10, 212.4),
+        ("aurora", 13339.90, 334.90, 191.2),
         ("billing-api", 6210.80, 155.90, 96.1),
         ("mobile-app", 3980.20, 99.95, 61.7),
         ("website", 1720.40, 43.20, 24.9),
+        ("aurora-bench", 1480.60, 37.20, 21.2),
         ("dotfiles", 1190.00, 29.85, 15.2),
     ]
     total = sum(api for _, api, _, _ in projects)
@@ -168,6 +169,7 @@ def costs(light):
         "projects": [{"name": name, "api_usd": api, "share": api / total, "sub_share": sub,
                       "compute_h": hours, "measured_usd": api}
                      for name, api, sub, hours in projects],
+        "families": {"aurora-bench": {"parent": "aurora", "why": "folder"}},
         "api_usd_total": total,
         "compute_total": sum(hours for _, _, _, hours in projects),
         "subscription": {"paid": 760.00, "assigned": sum(sub for _, _, sub, _ in projects),

@@ -143,16 +143,16 @@ class TestInstaller(Sandbox):
 
     def test_launcher_finds_the_plugin_under_its_new_name_before_the_old_one(self):
         self.install(mode="plugin")
-        for name, version in (("calm-statusline", "1.0.2"), ("worth", "1.1.0")):
+        for name, version in (("calm-statusline", "1.0.2"), ("worth", "1.2.0")):
             folder = self.claude / "plugins" / "cache" / "milhero" / name / version
             folder.mkdir(parents=True)
             (folder / "statusline.py").write_text(
                 "print('{} {}')\n".format(name, version), encoding="utf-8")
         out = subprocess.run([sys.executable, str(paths.data_file("run.py")), "statusline"],
                              capture_output=True, text=True, timeout=60)
-        self.assertEqual(out.stdout.strip(), "worth 1.1.0")
+        self.assertEqual(out.stdout.strip(), "worth 1.2.0")
         # Only the old plugin left: the line keeps working until the next setup.
-        (self.claude / "plugins" / "cache" / "milhero" / "worth" / "1.1.0" / ".orphaned_at").write_text("x", encoding="utf-8")
+        (self.claude / "plugins" / "cache" / "milhero" / "worth" / "1.2.0" / ".orphaned_at").write_text("x", encoding="utf-8")
         out = subprocess.run([sys.executable, str(paths.data_file("run.py")), "statusline"],
                              capture_output=True, text=True, timeout=60)
         self.assertEqual(out.stdout.strip(), "calm-statusline 1.0.2")

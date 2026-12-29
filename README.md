@@ -32,7 +32,7 @@ cd claude-worth
 python3 install.py            # on Windows: py install.py; --dry-run and --help work too
 ```
 
-Both ways write the `statusLine` key and one `Stop` hook into your Claude Code `settings.json` (a backup of the file is kept, its permissions stay). The hook keeps the cost archive growing where no status line runs, as in the Claude desktop app; it only starts the background update and returns at once and add a `claude-costs` command to `~/.local/bin` (skip it with `--no-command`). An existing status line is only replaced with `--force`, and comes back when you uninstall.
+Both ways write the `statusLine` key and one `Stop` hook into your Claude Code `settings.json` (a backup of the file is kept, its permissions stay) and add a `claude-costs` command to `~/.local/bin` (skip it with `--no-command`). The hook keeps the cost archive growing where no status line runs, as in the Claude desktop app; it only starts the background update and returns at once. An existing status line is only replaced with `--force`, and comes back when you uninstall.
 
 To remove it, run `python3 install.py --uninstall`, or as a plugin user ask `/worth:setup` to remove it before `/plugin uninstall worth@milhero`. Your data (archive, invoices, rules) stays in `~/.claude/claude-statusline/` until you delete that folder.
 
@@ -52,19 +52,22 @@ Project           API value    Share  Subscription     Compute
 aurora            $3,418.20    61.7%       €142.60      64.3 h
 ~ field-notes     $1,204.90    21.8%        €51.10           –
 website             $917.40    16.5%        €38.30      17.9 h
+  website-lab       $212.60     3.8%         €8.90       4.1 h
 ──────────────────────────────────────────────────────────────
 Total             $5,540.50   100.0%       €232.00      82.2 h
 
 Subscription in this period €270.00, of which €38.00 unused (days without work).
 ```
 
-**API value** is what the same work would have cost at API list prices, in dollars. **Subscription** is the part of the fee you actually paid that falls on the project, in the currency of your invoices. **Compute** is the time the model actually worked. Rows marked `~` are mostly estimated.
+**API value** is what the same work would have cost at API list prices, in dollars. **Subscription** is the part of the fee you actually paid that falls on the project, in the currency of your invoices. **Compute** is the time the model actually worked. Rows marked `~` are mostly estimated. An indented row is a part of the project above it and contained in its sum.
 
 How it measures:
 
-- Claude Code deletes its logs after 30 days by default. The tracker condenses them into an archive (one line per session) every few hours in the background, so nothing is lost and no system timer is needed. The status line starts that update in the terminal, the hook in the desktop app, where no status line runs.
-- Costs come from Claude Code's own cost lines, counted once per process. Sessions that were aborted before writing one are computed from their tokens.
-- A session belongs to the git repository it worked in: the working directory, edited files and paths in shell commands all count, weighted by output. Worktrees count towards their main repository. Rules can split a monorepo or merge repositories.
+- Claude Code deletes its logs after 30 days by default. The tracker condenses them into an archive (one line per session) in the background, every quarter of an hour or less often when it takes long, so nothing is lost and no system timer is needed. The status line starts that update in the terminal, the hook in the desktop app, where no status line runs.
+- Costs come from Claude Code's own cost lines, counted once per process. A process that was killed never wrote its line; what it did is still in the log, so that part is computed from its tokens, at the prices measured in your other sessions.
+- Every answer is booked on its own: on the day it was given, at what its tokens cost, to the project it worked on. A session that runs for days or touches three projects is split where the work changed, and the parts add up to exactly what Claude Code counted.
+- Which project an answer belongs to is decided over the whole session. Edited files weigh most, files read less, paths in commands least, and changing the project takes evidence. So a glance into another repository changes nothing, while real work there counts from its first answer. Worktrees count towards their main repository. Rules can split a monorepo or merge repositories, also afterwards: the archive keeps places, not verdicts.
+- Test benches, clones and side folders are shown under their main project, which carries the sum. claude-worth recognises them by a clone's origin, by the folder name, by a common word together with common sessions, or, for a plain folder, by the work around it. `claude-costs --families` lists them with the reason. `"parent": "aurora"` in a rule puts a project under another one, `"parent": ""` keeps it apart.
 - The subscription fee is spread day by day from your real invoices. Days without work stay visible as unused.
 - Days after your newest invoice have no invoice yet. If `invoices.json` has plan prices (`"prices": {"Max 5x": 90, "Max 20x": 180}`, per month before tax, plus `"vat_percent": 19`), those days cost the price of the plan that was in force. A real invoice always wins; the report says how much of the fee comes from prices.
 - The time before the archive can be estimated from your own commits in the git history. The estimate is frozen once, so later measurements do not rewrite the past.
@@ -78,7 +81,8 @@ From the terminal, `claude-costs` (or `/worth:costs` inside Claude Code):
 | --- | --- |
 | `claude-costs` | The table per project |
 | `claude-costs --period 2026-09` | One month, also `2026` or `2026-09-05` |
-| `claude-costs --project aurora` | One project |
+| `claude-costs --project aurora` | One project with its parts |
+| `claude-costs --families` | Which projects are shown under another one, and why |
 | `claude-costs --by-source` | Measured against estimated |
 | `claude-costs --formula` | How it is computed, with the rates used |
 | `claude-costs --compare` | How long the same work would take on other plans |
@@ -88,7 +92,7 @@ From the terminal, `claude-costs` (or `/worth:costs` inside Claude Code):
 
 Working on several machines: set `"share_ssh": "you@server"` and `"share_as": "Laptop"` in `config.json` on the other machine. Each background update there then writes its work per project into `other-machines.json` on the server over ssh (key login, no prompt), replacing only its own entries. `claude-costs --collect` does it at once and says whether it worked.
 
-Files, all in `~/.claude/claude-statusline/`: `cost-rules.json` (rules), `invoices.json` (invoices, optional plan prices), `plan-history.json` (plan changes noted by the status line), `other-machines.json` (work done on other machines), `cost-summary.json` (the result, for anything else that wants to read it).
+Files, all in `~/.claude/claude-statusline/`: `cost-rules.json` (rules), `invoices.json` (invoices, optional plan prices), `plan-history.json` (plan changes noted by the status line), `other-machines.json` (work done on other machines), `project-families.json` (parts and their main projects), `sessions/` (where the status line stands in each running session), `cost-summary.json` (the result, for anything else that wants to read it).
 
 ## How it looks
 
@@ -128,7 +132,7 @@ Model and effort share one colour: Haiku green, Sonnet blue, Opus teal, Fable ma
 | `show.week`, `show.model_week`, `show.five_hour`, `show.context` | `true` | The four readings |
 | `show.plan`, `show.model`, `show.effort`, `show.directory`, `show.git_branch` | `true` | Identity and place |
 | `show.cost` | `false` | List price of the running session |
-| `show.project` | `false` | Value of the current project (needs the cost tracker) |
+| `show.project` | `false` | Value of the project being worked on (needs the cost tracker). It follows the work within a session and grows with it |
 | `cache_seconds` | `300` | How often the account lookup refreshes |
 | `live_lookup` | `true` | Turn off to make no network request at all |
 | `xhigh_as_ultracode` | `false` | Label `xhigh` as `ultracode` (cannot be measured, see below) |
@@ -142,7 +146,7 @@ Every single-value key can be overridden per terminal with an environment variab
 
 Weekly limit, five-hour window, context, model, effort and session cost come from Claude Code itself, through the status line input.
 
-The model-specific weekly limit is not in there. It comes from an undocumented endpoint on `api.anthropic.com`, called with your existing Claude Code login. So does the plan name, because the one stored at login goes stale after a plan change. Both requests run in a detached background process at most every `cache_seconds` (the plan at most hourly); the line never waits for the network. If the server says it gets too many requests, the lookups pause for as long as it asks, and longer each time it repeats. If they fail, exactly these values are missing and everything else stays. With `"live_lookup": false` nothing goes over the network.
+The model-specific weekly limit is not in there. It comes from an undocumented endpoint on `api.anthropic.com`, called with your existing Claude Code login. So does the plan name, because the one stored at login goes stale after a plan change. Both requests run in a detached background process at most every `cache_seconds` (the plan at most hourly); the line never waits for the network. If the server says it gets too many requests, the lookups pause for as long as it asks, and longer each time it repeats. If they fail, exactly these values are missing and everything else stays. Limits and plan are kept per login: after `/login` with another account, the plan is right at once and the limits of the account before are no longer shown. With `"live_lookup": false` nothing goes over the network.
 
 Ultracode cannot be detected from outside: it reports itself as `xhigh`. Labelling it anyway would be a claim, not a measurement, which is why it is a setting.
 

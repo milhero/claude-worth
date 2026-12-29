@@ -353,10 +353,18 @@ API value, measured
   Claude Code writes a cost line whenever a process ends: the list price the
   work would have cost through the API. Per process its highest counter
   counts, a session is the sum of its processes. When work continues under a
-  new session id, only the increase counts there. Sessions without a cost
-  line (aborted) are computed from their tokens, at the price per model
-  derived from the measured ones. A session spanning several projects is
-  split in proportion to what was produced in each.
+  new session id, only the increase counts there. What a killed process did
+  has no cost line; it is computed from its tokens, at the price per model
+  derived from the measured ones.
+
+  A session's total is spread over its answers by what their tokens cost.
+  Each answer counts on its day and for the project worked on. A session
+  archived before that was recorded is split as a whole, in proportion to
+  what was produced in each project.
+
+Parts of a project
+  Clones, test benches and side folders stand under their main project and
+  are contained in its sum. --families lists them with the reason.
 {backfill}
 Subscription share
   Every invoice covers the time until the next one; its amount is spread
@@ -383,10 +391,18 @@ API-Wert, gemessen
   Listenpreis, den die Arbeit über die Schnittstelle gekostet hätte. Je
   Prozess zählt sein höchster Stand, eine Sitzung ist die Summe ihrer
   Prozesse. Läuft die Arbeit unter neuer Kennung weiter, zählt dort nur der
-  Zuwachs. Sitzungen ohne Kostenzeile (abgebrochen) werden aus ihren Tokens
-  nachgerechnet, mit dem Preis je Modell aus den gemessenen. Eine Sitzung an
-  mehreren Projekten wird in dem Verhältnis geteilt, in dem dort jeweils
-  etwas entstanden ist.
+  Zuwachs. Was ein abgebrochener Prozess getan hat, steht in keiner
+  Kostenzeile; es wird aus seinen Tokens nachgerechnet, mit dem Preis je
+  Modell aus den gemessenen.
+
+  Die Summe einer Sitzung verteilt sich auf ihre Antworten danach, was deren
+  Tokens kosten. Jede Antwort zählt an ihrem Tag und für das Projekt, an dem
+  gearbeitet wurde. Sitzungen, die vorher archiviert wurden, werden als
+  Ganzes geteilt, im Verhältnis dessen, was je Projekt entstanden ist.
+
+Teile eines Projekts
+  Klone, Prüfstände und Nebenordner stehen unter ihrem Hauptprojekt und sind
+  in dessen Summe enthalten. --families nennt sie mit dem Grund.
 {backfill}
 Abo-Anteil
   Jede Rechnung deckt den Zeitraum bis zur nächsten ab, ihr Betrag wird

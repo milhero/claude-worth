@@ -17,7 +17,8 @@ Translate it into the arguments below; never pass the user's words through as th
 | --- | --- |
 | (none) | the table per project |
 | `--period 2026-09` | one month (also `2026` or `2026-09-05`) |
-| `--project NAME` | one project |
+| `--project NAME` | one project with its parts |
+| `--families` | which projects are shown under another one, and why |
 | `--by-source` | measured vs. estimated per project |
 | `--formula` | how it is computed, with the rates used |
 | `--compare` | how long the same work would have taken on other plans |
@@ -29,4 +30,5 @@ Show the output as it is (it is already formatted), then add at most three sente
 Read the numbers correctly:
 - "API value" is what the same work would have cost at API list prices, in dollars. It is not what the user paid.
 - "Subscription" is the part of the real subscription fee that falls on the project, in the currency of the user's invoices. Only shown when invoices are entered.
+- An indented row is a part of the project above it and already contained in its sum. If the user disagrees with one, set `"parent"` in that project's rule in `cost-rules.json` (a project name, or `""` to keep it apart).
 - Rows marked `~` are mostly estimated from git history (time before the archive started).

@@ -1,7 +1,15 @@
 # Changelog
 
-## Unreleased
+## 1.2.0
 
+- Switching accounts takes effect at once. Limits, plan and plan history belong to the login they were looked up with. After `/login` the line used to show the plan of the account before for up to an hour. Subscriptions of several logins that run side by side are added up.
+- Cost is booked per answer instead of per session: on the day it was given, at what its tokens cost, to the project worked on. Before, a session counted as a whole on the day it started, and a sentence weighed as much as a large context read again.
+- Work of processes that were killed is no longer lost. They write no cost line, so a resumed session showed only what came after; the missing part is now computed from the tokens in the log.
+- Which project the work belongs to is decided over the whole session, with evidence from edited files, files read, commands and the working directory. A glance elsewhere changes nothing, real work counts from its first answer.
+- The status line follows the work within a session. It used to keep the first project it recognised for good. Each project keeps the part of the session that was spent on it.
+- Parts of a project (clones, test benches, side folders) stand under it, and it carries the sum, in the table and in the status line. `claude-costs --families` says which and why; `"parent"` in a rule changes it.
+- The archive is updated every quarter of an hour, less often where a run takes long, and within minutes when a new project appears. It was every six hours.
+- Existing logs are read once more after the update, in portions in the background. Rules keep working backwards: the archive stores places, not verdicts.
 - Work in the Claude desktop app is archived too. The app runs no status line, so the archive only grew when the terminal was used, and app sessions were lost after 30 days. The setup now adds a `Stop` hook that starts the background update; uninstalling removes it. Run the setup once more to get it.
 - Work on a second machine reaches the report on the first by itself. With `share_ssh` and `share_as` in `config.json`, each background update sends this machine's tokens per project and model over ssh (in the command line, so it also works from Windows); the other machine merges them into its `other-machines.json` with its own Python, replacing only entries of the same source. A file it cannot read stays as it was.
 - Days after the newest invoice can be priced from the plan instead of carrying that invoice on forever. Add `"prices"` (per month, before tax) and `"vat_percent"` to `invoices.json`; the day costs the price of the plan in force, spread over the days of its month. The plan comes from the server and its changes are noted in `plan-history.json`, so switching plans never reprices earlier months. A real invoice always wins. The balance says how much of the fee comes from prices (`subscription.from_prices`), and the self-check no longer calls an old invoice a gap when prices fill in.
