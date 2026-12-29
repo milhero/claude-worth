@@ -141,7 +141,7 @@ class TestStatuslineScript(Sandbox):
         data = {"session_id": "s1", "workspace": {"current_dir": app},
                 "cost": {"total_cost_usd": 40.0}, "model": {"display_name": "Opus"}}
         cfg = main.load_config({"CCSL_LIVE_LOOKUP": "0", "CCSL_SHOW_PROJECT": "1",
-                                "CCSL_SHOW_COST": "1"})
+                                "CCSL_SHOW_COST": "1", "CCSL_LANGUAGE": "en"})
         status = main.build_status(data, cfg)
         out = main.themes.render(status, cfg, 200, False)
         self.assertIn("aurora $110.00", out)
