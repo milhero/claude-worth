@@ -43,6 +43,8 @@ DEFAULTS = {
     "color": "auto",
     "background": "auto",
     "live_lookup": True,
+    # Keep the computer awake while sessions work, and go on after a limit reset
+    "keep_going": False,
     # Cost tracker
     "cost_tracking": False,
     "backfill_measure": "lines",

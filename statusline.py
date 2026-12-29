@@ -17,8 +17,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from ccsl import (account, cache, config, draw, i18n, paths, project_costs, refresh,  # noqa: E402
-                  session_project, sources, themes)
+from ccsl import (account, awake, cache, config, desktop, draw, i18n, live, paths,  # noqa: E402
+                  project_costs, refresh, session_project, sources, themes)
 
 VERSION = sources.VERSION
 
@@ -72,7 +72,8 @@ def build_status(data, cfg):
     status = sources.from_stdin(data, lang)
 
     try:
-        status.plan, status.plan_tier = sources.read_plan()
+        if account.token_fits():
+            status.plan, status.plan_tier = sources.read_plan()
     except Exception:
         pass
 
@@ -326,11 +327,19 @@ def main(argv):
             limit = cfg.get("cache_seconds", 300)
             path = cache.default_path()
             who = account.identity()
-            if refresh.due(path, limit, who) or refresh.plan_due(cache.plan_path(), who):
+            if account.token_fits() and (
+                    refresh.due(path, limit, who) or refresh.plan_due(cache.plan_path(), who)):
                 refresh.run_once(path, sources.read_token(), plan_path=cache.plan_path(),
                                  seconds=limit, account=who)
         refresh.collect_if_due(cfg, soon="--soon" in argv)
+        live.write(lang=i18n.resolve(cfg.get("language")))
         return 0
+    if "--live" in argv:
+        # The mod in the desktop app: writes live.json, answers what to draw.
+        write(json.dumps(desktop.answer(read_input(), load_config()), ensure_ascii=False))
+        return 0
+    if "--awake" in argv:
+        return awake.run(lambda: bool(config.load().get("keep_going")))
     if "--background" in argv:
         # A hook calls this where no status line runs, as in the desktop app:
         # start the refresh detached and return at once.

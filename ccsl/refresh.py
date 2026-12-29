@@ -187,28 +187,28 @@ def collect_if_due(cfg, env=None, collect=None, soon=False):
         return False
 
 
-def spawn(python=None, script=None, starter=None, soon=False):
-    """Start the refresh detached. Never raises.
+def detach(command, starter=None):
+    """Start a process that outlives this one. Never raises.
 
     `starter` can be injected in tests. Without it a test that only wants to
-    check that spawn does not raise would really start a process that goes
-    onto the network.
+    check that nothing raises would really start a process that goes onto the
+    network.
     """
     try:
-        python = python or sys.executable
-        script = Path(script) if script else Path(__file__).resolve().parent.parent / "statusline.py"
         extra = {}
         if hasattr(subprocess, "CREATE_NO_WINDOW"):
             extra["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS
         else:
             extra["start_new_session"] = True
-        start = starter or subprocess.Popen
-        start(
-            [str(python), str(script), "--refresh"] + (["--soon"] if soon else []),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            **extra
-        )
+        (starter or subprocess.Popen)(command, stdin=subprocess.DEVNULL,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                      **extra)
     except Exception:
         pass
+
+
+def spawn(python=None, script=None, starter=None, soon=False):
+    """Start the refresh detached. Never raises."""
+    script = Path(script) if script else Path(__file__).resolve().parent.parent / "statusline.py"
+    detach([str(python or sys.executable), str(script), "--refresh"]
+           + (["--soon"] if soon else []), starter)
