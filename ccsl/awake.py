@@ -71,7 +71,8 @@ def book(session, at, text, env=None, limit=False, by="person", **more):
     the person named holds in any case.
     by: "person", "setting" (keep_going), or None for an offer nobody took yet.
     more: "stopped", the limit has already stopped it; "declined", the person
-    does not want it to go on by itself; "tries", see refused.
+    does not want it to go on by itself; "tries" and "stuck", see refused;
+    "before", the reset a stopped session waited for until a time was named.
     """
     _write(session, dict({"session": session, "at": at, "text": text, "limit": limit,
                           "by": by}, **more), env)
@@ -108,10 +109,15 @@ def resumed(session, env=None):
     return found if found and found.get("taken") else None
 
 
+def just_resumed(session, now=None, env=None):
+    found = resumed(session, env)
+    return found if found and (now or time.time()) - found["taken"] <= RETRY_WITHIN else None
+
+
 def accept(session, env=None):
     """The person wants the offered session to go on when the limit has reset."""
     found = booked(session, env)
-    _write(session, dict(found, by="person", declined=False), env)
+    _write(session, dict(found, by="person", declined=False, stuck=False, tries=0), env)
     return found["at"]
 
 
@@ -119,6 +125,8 @@ def withdraw(session, env=None):
     """The person no longer wants it. A session the limit holds is offered again."""
     found = booked(session, env)
     if found and found.get("stopped") and not found.get("done"):
+        # Back to the reset it waited for before the person named a time.
+        found.update(found.pop("before", None) or {})
         _write(session, dict(found, by=None, declined=True), env)
         return True
     return bool(found) and cancel(session, env)
@@ -132,13 +140,16 @@ def cancel(session, env=None):
         return False
 
 
-def settle(session, env=None):
+def settle(session, env=None, agents=0):
     """The session is at work by other means, or came to its end: nothing holds it now.
 
     What the person asked for stays noted, for the case that it is stopped again.
+    agents: helpers still running. The work it was woken for goes on with them,
+    and their end starts the session once more, which settles it then.
     """
     found = _load(_booking(session, env))
-    if not found or not any(found.get(key) for key in ("limit", "stopped", "taken")):
+    if not found or not any(found.get(key) for key in ("limit", "stopped", "taken")) \
+            or (found.get("taken") and agents):
         return
     if found.get("by", "person") == "person" and not found.get("taken"):
         _write(session, dict(found, done=True), env)
@@ -157,16 +168,21 @@ def late(session, since, going, env=None):
 
 
 def refused(session, now=None, env=None):
-    """Try again soon: the limit still stood when the session was just woken.
+    """The work a session was woken for broke off. Try again soon, else offer it.
 
-    The server may reset a little later than it said, or this clock be ahead.
+    The server may reset a little later than it said, this clock be ahead, or
+    the network not be back yet after a sleep. Whoever counted on the session
+    must not find it standing still without a word.
     """
     now, found = now or time.time(), resumed(session, env)
-    if not found or now - found["taken"] > RETRY_WITHIN or found.get("tries", 0) >= RETRIES:
+    if not found:
         return False
-    _write(session, dict(found, taken=None, at=now + RETRY_AFTER,
-                         tries=found.get("tries", 0) + 1), env)
-    return True
+    if just_resumed(session, now, env) and found.get("tries", 0) < RETRIES:
+        _write(session, dict(found, taken=None, at=now + RETRY_AFTER,
+                             tries=found.get("tries", 0) + 1), env)
+        return True
+    _write(session, dict(found, taken=None, at=now, by=None, stopped=True, stuck=True), env)
+    return False
 
 
 def switched(on, now=None, env=None):

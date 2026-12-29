@@ -10,7 +10,7 @@ the session knows, as JSON on stdin, and gets back finished words:
                  "keep_going" | "keep_warm",
           "args": "3 min"}
     out: {"plan", "gauges", "project", "today", "context", "agents", "wake", "offer",
-          "resumed", "show", "keep_going", "keep_warm", "words",
+          "show", "keep_going", "keep_warm", "words",
           "say": <answer to a command>, "go_on": <prompt whose time has come>}
 
 Everything here runs in a short-lived process and never touches the network;
@@ -18,6 +18,7 @@ lookups go to the background like those of the status line.
 """
 
 import json
+import re
 import time
 import zlib
 from datetime import datetime, timezone
@@ -77,6 +78,7 @@ i18n.add({
     "dt_offer": ("Auto-continue {when}", "Automatisch weiter ab {when}"),
     "dt_free": ("The limit has reset", "Das Limit ist wieder frei"),
     "dt_missed": ("The booked time has passed", "Die vorgemerkte Zeit ist vorbei"),
+    "dt_stuck": ("The work was interrupted", "Die Arbeit wurde unterbrochen"),
     "dt_offer_now": ("Continue now", "Jetzt weitermachen"),
     "dt_keep_open": ("Keep this session open and the computer plugged in.",
                      "Lass diese Sitzung offen und den Rechner am Netzteil."),
@@ -123,6 +125,8 @@ OFF = ("off", "aus", "cancel", "stop", "abbrechen")
 ON = ("on", "an", "ein")
 # How long the windows run, in seconds. Claude names only their end.
 LENGTH = {"session": 5 * 3600, "weekly_all": 7 * 86400, "weekly_scoped": 7 * 86400}
+# Two readings of one window name its end within so many seconds of each other.
+SAME_END = 900
 SWITCHES = {"keep_going": "dt_going", "keep_warm": "dt_warm"}
 # What the line can show, besides the plan.
 LINE = tuple(config.DEFAULTS["desktop"])
@@ -170,27 +174,60 @@ def warm_hours(cfg):
 
 
 def applies(window, model):
-    """Whether a window limits this model: another model's week does not."""
-    own = str(window.get("model") or "").lower()
-    return not own or not model or own in str(model).lower()
+    """Whether a window limits this model: another model's week does not.
 
-
-def _windows(data, env):
-    """The known windows; what the session itself was told fills the gaps.
-
-    When the limit has just stopped it, its own numbers win: the shared reading
-    may be older than the stop, or of another login.
+    The name is one for people, such as "Fable", "Fable 5" or "Sonnet only".
     """
-    known = live.limits(env)
-    is_stop = data.get("ask") == "limit"
-    have = {w["kind"] for w in known["windows"]} if not is_stop else set()
-    names = {"five_hour": "session", "seven_day": "weekly_all"}
+    words = set(re.findall("[a-z]+", str(window.get("model") or "").lower()))
+    words -= {"claude", "only", "models", "nur"}
+    return not words or not model or any(word in str(model).lower() for word in words)
+
+
+def _own_windows(data):
+    """{kind: window} of what the session itself was told, still running."""
+    names, own = {"five_hour": "session", "seven_day": "weekly_all"}, {}
     for raw in data.get("rate_limits") or []:
         kind = names.get(raw.get("kind")) if isinstance(raw, dict) else None
         found = live._window(kind, raw.get("percentUsed"), raw.get("resetsAt")) if kind else None
-        when = sources._from_iso(found["resets_at"]) if found else None
-        if found and kind not in have and when and when > datetime.now(timezone.utc):
-            known["windows"] = [w for w in known["windows"] if w["kind"] != kind] + [found]
+        if found and found["resets_at"] and live._open([found]):
+            own[kind] = found
+    return own
+
+
+def _of(kind, windows):
+    return next((w for w in windows if w["kind"] == kind), None)
+
+
+def _same_end(one, other):
+    ends = [sources._from_iso(w.get("resets_at")) for w in (one, other)]
+    return all(ends) and abs((ends[0] - ends[1]).total_seconds()) <= SAME_END
+
+
+def _windows(data, env, is_fresh=False):
+    """The known windows; what the session itself was told fills the gaps.
+
+    Where a time is booked it has to be the right one. The shared reading may be
+    older than the stop: of two numbers for one window the higher counts. Or it
+    is of another login, which its week tells by ending at another time.
+    is_fresh: the app was asked just now, for the login this session has too.
+    """
+    known, own = live.limits(env), _own_windows(data)
+    is_booking = data.get("ask") in ("limit", "wake")
+    if is_booking and not is_fresh and "weekly_all" in own:
+        def is_foreign():
+            week = _of("weekly_all", known["windows"])
+            return week is not None and not _same_end(week, own["weekly_all"])
+        if is_foreign():
+            known["windows"] = live.looked_up(env)
+        if is_foreign():
+            known["windows"] = []
+    for kind, found in own.items():
+        shared = _of(kind, known["windows"])
+        if shared is None:
+            known["windows"].append(found)
+        elif is_booking and (found["percent"] > shared["percent"] if _same_end(shared, found)
+                             else not is_fresh):
+            known["windows"] = [found if w is shared else w for w in known["windows"]]
     return known
 
 
@@ -211,10 +248,10 @@ def _spread(session):
     return zlib.crc32(str(session).encode("utf-8"))
 
 
-def ask(what, args, session, windows, lang, env=None, at_work=False):
+def ask(what, args, session, windows, lang, env=None, at_work=False, agents=0):
     """Carry out a command. {"say": ...} for the person, {"go_on": ...} for Claude.
 
-    windows: those that limit this session.
+    windows: those that limit this session. agents: how many helpers it runs.
     """
     args = str(args or "").strip().lower()
     going = bool(config.load(env=env).get("keep_going"))
@@ -225,7 +262,7 @@ def ask(what, args, session, windows, lang, env=None, at_work=False):
         awake.refused(session, env=env)
         return {}
     if what == "settle":
-        awake.settle(session, env)
+        awake.settle(session, env, agents)
         return {}
     if what in SWITCHES:
         # Without a clear word it only says how it stands: whoever types
@@ -251,8 +288,10 @@ def ask(what, args, session, windows, lang, env=None, at_work=False):
         if not at:
             awake.refused(session, env=env)
             return {}
+        # Stopped again right after it was woken, it goes on waiting as before.
         held = awake.booked(session, env)
-        held = held if held and held["at"] > time.time() else {}
+        held = held if held and held["at"] > time.time() else awake.just_resumed(session, env=env)
+        held = held or {}
         asked = bool(held) and held.get("by", "person") == "person"
         declined = bool(held.get("declined"))
         if not (asked and not held.get("limit") and held["at"] >= at):
@@ -291,8 +330,10 @@ def ask(what, args, session, windows, lang, env=None, at_work=False):
         return {"say": i18n.t("dt_help", lang)}
     if not (args in ("reset", "now") and stopped):
         is_reset = args == "reset"
+        before = held.get("before") or {key: held[key] for key in ("at", "text", "limit")} \
+            if held and held.get("stopped") and not is_reset else None
         awake.book(session, at, i18n.t("dt_after_limit" if is_reset else "dt_go_on", lang), env,
-                   limit=is_reset, stopped=stopped)
+                   limit=is_reset, stopped=stopped or bool(before), before=before)
     return {"say": i18n.t("dt_booked", lang, when=_when(at, lang))
             + (i18n.t("dt_held", lang) if awake.is_held() else "")}
 
@@ -374,7 +415,7 @@ def drawing(state, windows, session, cfg, env=None):
               "project": _project(state.get("project"), lang),
               "context": _context(state.get("context"), limits, lang),
               "today": None, "agents": "", "wake": None, "offer": None,
-              "resumed": bool(session and awake.resumed(session, env)), "card_age": None}
+              "card_age": None}
     age = cache.age(live.reading_path(env))
     if age is not None and cache.belongs(live.reading_path(env), account.hosted(env)):
         # In steps of a minute: the mod redraws whenever something changes.
@@ -392,9 +433,12 @@ def drawing(state, windows, session, cfg, env=None):
     if running:
         result["agents"] = i18n.t("dt_agent" if running == 1 else "dt_agents", lang, n=running)
     booked = awake.booked(session, env) if session else None
-    if booked and awake.offered(booked, result["keep_going"]):
-        is_free = booked["at"] <= time.time()
-        text = "dt_stopped" if not is_free else "dt_free" if booked.get("limit") else "dt_missed"
+    is_free = bool(booked) and booked["at"] <= time.time()
+    if booked and state.get("at_work") and (is_free or not awake.counts(booked, result["keep_going"])):
+        pass    # it goes on already, there is nothing to press or to wait for
+    elif booked and awake.offered(booked, result["keep_going"]):
+        text = "dt_stopped" if not is_free else "dt_stuck" if booked.get("stuck") \
+            else "dt_free" if booked.get("limit") else "dt_missed"
         result["offer"] = {
             "text": i18n.t(text, lang),
             "button": i18n.t("dt_offer_now" if is_free else "dt_offer", lang,
@@ -422,9 +466,9 @@ def drawing(state, windows, session, cfg, env=None):
 
 def answer(data, cfg, env=None, spawn_awake=None, spawn_refresh=None):
     """One call of the mod. A part that fails leaves the others alone."""
-    session, lang, project = data.get("session"), cfg["_lang"], None
+    session, lang, project, is_fresh = data.get("session"), cfg["_lang"], None, False
     try:
-        live.remember(data.get("usage"), env)
+        is_fresh = live.remember(data.get("usage"), env)
         live.report_agents(session, data.get("agents"), env)
     except Exception:
         pass
@@ -432,23 +476,26 @@ def answer(data, cfg, env=None, spawn_awake=None, spawn_refresh=None):
         project = _note_cost(data, cfg, env)
     except Exception:
         pass
-    known, model = _windows(data, env), data.get("model")
-    busy = {s["sessionId"] for s in processes.busy_sessions(env)}
+    known, model = _windows(data, env, is_fresh), data.get("model")
+    # A session whose helpers are at work counts as busy too. A time that has
+    # come waits for them; a person who presses the button does not have to.
+    working, what = bool(data.get("working")), data.get("ask")
+    busy = {s["sessionId"] for s in processes.busy_sessions(env)} if what == "take" else ()
     try:
         awake.late(session, data.get("since"), bool(cfg.get("keep_going")), env)
-        said = ask(data.get("ask"), data.get("args"), session,
+        said = ask(what, data.get("args"), session,
                    [w for w in known["windows"] if applies(w, model)], lang, env,
-                   at_work=bool(data.get("working")) or session in busy)
+                   at_work=working or session in busy, agents=data.get("agents") or 0)
     except BrokenConfig:
         said = {"say": i18n.t("dt_broken_config", lang)}
     except OSError as error:
         said = {"say": i18n.t("dt_failed", lang, why=error.strerror or type(error).__name__)}
-    if data.get("ask") == "show" or data.get("ask") in SWITCHES:
+    if what == "show" or what in SWITCHES:
         fresh = config.load(env=env)
         cfg = dict(cfg, **{name: fresh[name] for name in (*SWITCHES, "desktop")})
     state = live.write(env, lang)
     more = {"plan": known["plan"], "project": project, "context": data.get("context"),
-            "model": model}
+            "model": model, "at_work": working and what not in ("limit", "refused")}
     result = dict(drawing(dict(state, **more), known["windows"], session, cfg, env), **said)
     try:
         if awake.is_held() and any(awake.needs(bool(cfg.get("keep_going")), env=env)):

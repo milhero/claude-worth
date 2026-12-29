@@ -17,9 +17,12 @@ const EVERY = 60_000
 // open sessions share one reading.
 const CARD_AFTER = 180
 
-const view = atom({ plugin: 'worth', key: 'view' } as const, null, { shape: 'view-6' })
+const view = atom({ plugin: 'worth', key: 'view' } as const, null, { shape: 'view-7' })
 // When the cache was last kept warm, as a time of day.
 const warmed = atom({ plugin: 'worth', key: 'warmed' } as const, '', { shape: 'warmed-1' })
+// When the person opened this session. It outlives a reload of the plugin, not
+// the session's process: a time that passed while it was closed is not met.
+const opened = atom({ plugin: 'worth', key: 'opened' } as const, 0, { shape: 'opened-1' })
 
 // The colours of the status line: nothing special stays plain, ochre from 50,
 // terracotta from 80 percent. Both read equally well on light and dark ground.
@@ -41,7 +44,8 @@ let isAsking = false
 let isWarming = false
 let isWorking = false
 let hasFailed = false
-let openedAt = 0
+// The booked time that was asked for in vain: from then on once a minute is enough.
+let vainFor = 0
 let pause = begun(0, '')
 let queue: Promise<unknown> = Promise.resolve()
 
@@ -57,7 +61,10 @@ async function card($: EngineInterface): Promise<unknown> {
 
 /** One question after the other, so two quick clicks do not undo each other. */
 function ask($: EngineInterface, more: Record<string, unknown> = {}): Promise<Answer | null> {
-  const mine = queue.then(() => askNow($, more))
+  // A time that comes while the session works is met, also if that work ends
+  // before the question gets its turn.
+  const isMet = more.ask === 'take' && isWorking
+  const mine = queue.then(() => askNow($, more, isMet))
   queue = mine.catch(() => {})
 
   return mine
@@ -66,12 +73,14 @@ function ask($: EngineInterface, more: Record<string, unknown> = {}): Promise<An
 async function askNow(
   $: EngineInterface,
   more: Record<string, unknown>,
+  isMet = false,
 ): Promise<Answer | null> {
   const before = await read($, view)
   // The app measures the context against the window it compacts at, which only
   // the breakdown knows. It is estimated here, without a request, if shown.
   const hasContext = more.ask === 'show' || (before?.show.context ?? true)
-  const [session, cwd, root, info, model, usage, agents] = await Promise.all([
+  const [since, session, cwd, root, info, model, usage, agents] = await Promise.all([
+    read($, opened),
     $.session.id(),
     $.session.cwd(),
     $.session.root(),
@@ -87,8 +96,8 @@ async function askNow(
     project_dir: root,
     transcript: info.transcriptPath,
     model,
-    since: openedAt / 1000,
-    working: isWorking,
+    since: since / 1000,
+    working: isWorking || isMet,
     cost: usage.cost?.usd,
     context: usage.context?.breakdown?.percentage ?? usage.context?.percent,
     rate_limits: usage.rateLimits,
@@ -127,6 +136,16 @@ async function goOn($: EngineInterface, text: string): Promise<void> {
   await ask($, { ask: 'refused' }).catch(() => {})
 }
 
+/** A button: where it changes nothing, the reason is said. */
+async function press($: EngineInterface, args: 'reset' | 'now' | 'off'): Promise<void> {
+  const answer = await ask($, { ask: 'wake', args }).catch(() => null)
+  const isDone = args === 'off' ? !answer?.wake : answer?.wake || answer?.go_on
+  const why = answer ? answer.say : NO_ANSWER
+  if (!(answer && isDone) && why) {
+    await $.ui.toast(why)
+  }
+}
+
 async function tick($: EngineInterface): Promise<void> {
   if (isAsking) {
     return
@@ -135,7 +154,8 @@ async function tick($: EngineInterface): Promise<void> {
   try {
     const wake = (await read($, view))?.wake
     const isTime = wake && (await $.clock.now()) >= wake.at
-    await ask($, isTime ? { ask: 'take' } : {})
+    const answer = await ask($, isTime ? { ask: 'take' } : {})
+    vainFor = isTime && !answer?.go_on ? wake.at : 0
   } catch {
     // The next minute tries again.
   } finally {
@@ -163,20 +183,6 @@ async function warm($: EngineInterface): Promise<void> {
   }
 }
 
-/** No limit holds the session any more: it works again, or it is done. */
-function settle($: EngineInterface): Promise<unknown> {
-  // Looked at in its turn: a stop just before may still be on its way.
-  const mine = queue.then(async () => {
-    const now = await read($, view)
-    if (now?.offer || now?.resumed || now?.wake?.isLimit) {
-      await askNow($, { ask: 'settle' })
-    }
-  })
-  queue = mine.catch(() => {})
-
-  return mine
-}
-
 async function beginPause($: EngineInterface): Promise<void> {
   const [now, model] = await Promise.all([$.clock.now(), $.session.model()])
   pause = begun(now, model)
@@ -191,7 +197,8 @@ export const register: Register = on => {
       argumentHint: '[wake 3 min | wake 07:05 | wake reset | wake off | continue on|off | warm on|off | show project on|off]',
       immediate: true,
     })
-    openedAt = await $.clock.now()
+    const now = await $.clock.now()
+    await update($, opened, before => before || now)
     await beginPause($)
     $.clock.every(EVERY, async () => {
       await tick($)
@@ -200,7 +207,7 @@ export const register: Register = on => {
     // A booked time is met within seconds, not within the minute.
     $.clock.every(5_000, async () => {
       const wake = (await read($, view))?.wake
-      if (wake && (await $.clock.now()) >= wake.at) {
+      if (wake && !isWorking && wake.at !== vainFor && (await $.clock.now()) >= wake.at) {
         await tick($)
       }
     })
@@ -209,12 +216,23 @@ export const register: Register = on => {
     return started
   })
 
+  // Another conversation opened within the same process.
+  on('classic.SessionStart', async ($, e, next) => {
+    if (e.source === 'resume') {
+      const now = await $.clock.now()
+      await update($, opened, () => now)
+    }
+
+    return next(e)
+  })
+
   on('turn.start', async ($, e, next) => {
     if (e.agentId !== undefined) {
       return next(e)
     }
     isWorking = true
-    void tick($) // the computer stays awake from the first second of work
+    // The computer stays awake from the first second of work.
+    void ask($).catch(() => {})
     void beginPause($).catch(() => {})
 
     return next(e)
@@ -225,19 +243,20 @@ export const register: Register = on => {
       return next(e)
     }
     isWorking = false
-    if (e.reason !== 'error') {
-      void settle($).catch(() => {})
-    }
+    // Its work is done, so nothing wakes it any more. This also shows at once
+    // what the turn cost.
+    void ask($, e.reason === 'error' ? {} : { ask: 'settle' }).catch(() => {})
     void beginPause($).catch(() => {})
-    void tick($) // what this turn cost shows at once
 
     return next(e)
   })
 
   on('classic.StopFailure', async ($, e, next) => {
-    // A helper that is stopped does not stop the session.
-    const isStop = e.error === 'rate_limit' && e.agent_id === undefined
-    const noted = isStop && ask($, { ask: 'limit' }).catch(() => null)
+    // A helper that is stopped does not stop the session. Any other error only
+    // matters in one that was just woken: nobody is there to try again.
+    const noted =
+      e.agent_id === undefined &&
+      ask($, { ask: e.error === 'rate_limit' ? 'limit' : 'refused' }).catch(() => null)
     const result = await next(e)
     await noted
 
@@ -248,7 +267,7 @@ export const register: Register = on => {
     // Whoever goes on by hand needs no reminder of the limit any more. Should
     // it stop the session again, that is a new stop.
     if (BY_HAND.includes(e.origin.kind)) {
-      void settle($).catch(() => {})
+      void ask($, { ask: 'settle' }).catch(() => {})
     }
 
     return next(e)
@@ -279,7 +298,7 @@ export const register: Register = on => {
       <Button
         key="go-on"
         label={offer.button}
-        onPress={() => ask($, { ask: 'wake', args: offer.isFree ? 'now' : 'reset' })}
+        onPress={() => press($, offer.isFree ? 'now' : 'reset')}
       />
     )
     const cancel = now.wake && (
@@ -287,7 +306,7 @@ export const register: Register = on => {
         key="cancel-wake"
         dimColor
         label={words.cancel ?? 'Cancel'}
-        onPress={() => ask($, { ask: 'wake', args: 'off' })}
+        onPress={() => press($, 'off')}
       />
     )
     if (e.surface === 'terminal') {
@@ -461,7 +480,7 @@ export const register: Register = on => {
                 key="go-on"
                 variant="primary"
                 label={offer.button}
-                onPress={() => ask($, { ask: 'wake', args: offer.isFree ? 'now' : 'reset' })}
+                onPress={() => press($, offer.isFree ? 'now' : 'reset')}
               />
             </Box>
           </Box>
@@ -475,7 +494,7 @@ export const register: Register = on => {
               <Button
                 key="cancel"
                 label={words.cancel ?? 'Cancel'}
-                onPress={() => ask($, { ask: 'wake', args: 'off' })}
+                onPress={() => press($, 'off')}
               />
             </Box>
             <Text dimColor>{words.keep_open}</Text>

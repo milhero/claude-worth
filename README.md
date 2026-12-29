@@ -123,7 +123,7 @@ Each part can be hidden and shown in the pane, or with a command. It holds for a
 
 ### Continuing after a limit
 
-When a full limit stops a session in the middle of its work, a button appears above the prompt: **Auto-continue tomorrow 07:01**. One press, and this session continues by itself one to two minutes after the reset. The computer stays awake until then and until that work is done. Come back after the reset without having pressed it, and the button says **Continue now**. In the terminal, ctrl+x tab and Enter press it, or the command beside it.
+When a full limit stops a session in the middle of its work, a button appears above the prompt: **Auto-continue tomorrow 07:01**. One press, and this session continues by itself one to two minutes after the reset. The computer stays awake until then and until that work is done, helpers included. Come back after the reset without having pressed it, and the button says **Continue now**. In the terminal, ctrl+x tab and Enter press it, or the command beside it.
 
 To have that without pressing anything, set `"keep_going": true` or turn on the switch in the pane. It is off by default. Then every session a limit stops continues after the reset, and the computer does not fall asleep while a session is at work. The screen may still go dark.
 
@@ -132,7 +132,9 @@ Only unfinished work is taken up again:
 - A session that came to its end is left alone, and so is one you wrote to yourself in the meantime.
 - A session that was closed at the reset does not start working when you open it later. It shows the button instead.
 - Another model's full week does not count, nor does a helper that was stopped.
-- The prompt a session gets is marked as coming from claude-worth.
+- The prompt a session gets is marked as coming from this plugin.
+
+If the limit still stands at that moment, or the network is not back yet, the session tries again up to three times. After that it says that the work was interrupted and shows the button.
 
 Keep the session open and the computer plugged in: a closed session cannot continue, and on battery the computer is not kept awake for waiting. Until a weekly reset that can be days. On Linux the computer is not kept awake at all; it has to be on at the reset.
 
@@ -141,6 +143,7 @@ Claude Code has something of its own for this. In the terminal it [continues by 
 | Command | Effect |
 | --- | --- |
 | `/worth wake reset` | The button: this session continues after the reset, unless it is done before |
+| `/worth wake now` | The button after the reset: a stopped session continues at once |
 | `/worth wake 3 min`, `/worth wake 07:05` | This session continues then, unless it is at work at that moment |
 | `/worth wake off` | Nothing is booked any more |
 | `/worth continue on`, `/worth continue off` | The switch, for all sessions |

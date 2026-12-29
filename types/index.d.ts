@@ -37,8 +37,6 @@ export type View = {
    * goes on by itself after this reset.
    */
   offer: { text: string; button: string; isFree: boolean; isWaiting: boolean } | null
-  /** It works because its booked time came. */
-  resumed: boolean
   keep_going: boolean
   /** For how many hours of a pause the prompt cache is kept warm; 0 is off. */
   keep_warm: number
@@ -48,6 +46,6 @@ export type View = {
 
 declare module 'claude-code' {
   interface PluginState {
-    worth: { view: Shaped<View | null>; warmed: Shaped<string> }
+    worth: { view: Shaped<View | null>; warmed: Shaped<string>; opened: Shaped<number> }
   }
 }

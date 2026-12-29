@@ -47,7 +47,6 @@ const DRAWN = {
   agents: '3 Agenten arbeiten',
   wake: null as null | { at: number; text: string; isLimit: boolean },
   offer: null as null | { text: string; button: string; isFree: boolean; isWaiting: boolean },
-  resumed: false,
   keep_going: false,
   keep_warm: 0,
   card_age: 0,
@@ -102,7 +101,15 @@ function world(on: On, reply: (question: Record<string, unknown>) => object | nu
       },
     } as never
   })
-  on('session.id', () => ({ value: 's1' }) as never)
+  // What happens while the next question is put together.
+  const during = { question: null as null | (() => Promise<unknown>) }
+  on('session.id', async () => {
+    const happens = during.question
+    during.question = null
+    await happens?.()
+
+    return { value: 's1' } as never
+  })
   on('session.cwd', () => ({ value: '/work' }) as never)
   on('session.root', () => ({ value: '/work' }) as never)
   on('session.info', () => ({ value: { transcriptPath: '/t.jsonl' } }) as never)
@@ -135,7 +142,7 @@ function world(on: On, reply: (question: Record<string, unknown>) => object | nu
     return { text: e.text } as never
   })
 
-  return { asked, cache, folders, inbox, submitted, usages, clock }
+  return { asked, cache, during, folders, inbox, submitted, usages, clock }
 }
 
 const START = { cwd: '/work', surface: 'desktop', isInteractive: true } as const
@@ -416,9 +423,6 @@ test('a session that finished is no longer waited for; one the limit stopped is'
   await $.turn.complete({ ...end, reason: 'answer' } as never)
   await clock.advance(1_000)
   expect(settled()).toBe(1)
-  await $.turn.complete({ ...end, reason: 'answer' } as never)
-  await clock.advance(1_000)
-  expect(settled()).toBe(1)
 })
 
 test('a session that ends while its stop is still being noted is settled after it', async ($, on) => {
@@ -471,15 +475,105 @@ test('a session at work is not told to go on', async ($, on) => {
   expect(submitted).toEqual([])
 })
 
-test('a limit is reported with a fresh card, other errors are not', async ($, on) => {
+/** A time that is due and that Python does not hand out. */
+function due(on: On, at = START_AT + 60_000) {
+  const made = world(on, () => ({
+    ...DRAWN,
+    wake: { at, text: '…', isLimit: true },
+  }))
+  on('turn.start', ($, e) => ({ turnId: e.turnId }))
+  on('turn.complete', ($, e) => ({ text: e.answer }) as never)
+
+  return made
+}
+
+test('a due time asked for in vain is asked for once a minute, not every few seconds', async ($, on) => {
+  const { clock, asked } = due(on)
+  await $.session.start(START)
+  await clock.advance(70_000)
+  const before = asked.length
+  await clock.advance(600_000)
+  expect(asked.length - before).toBe(10)
+  await $.turn.start({ text: 'los', turnId: 't' } as never)
+  await clock.advance(1_000)
+  const atWork = asked.length
+  await clock.advance(600_000)
+  expect(asked.length - atWork).toBe(10)
+})
+
+test('a session that ends while its time is asked for is not woken', async ($, on) => {
+  const { clock, asked, during } = due(on)
+  await $.session.start(START)
+  await clock.advance(1_500)
+  await $.turn.start({ text: 'los', turnId: 't' } as never)
+  await clock.advance(57_500)
+  // The time comes, and while the question is put together the work ends.
+  const end = { answer: '', durationMs: 1, isAborted: false, turnId: 't', reason: 'answer' }
+  during.question = () => $.turn.complete(end as never)
+  await clock.advance(2_000)
+  const [take, settle] = asked.filter(q => q.ask)
+  expect(take).toMatchObject({ ask: 'take', working: true })
+  expect(settle).toMatchObject({ ask: 'settle', working: false })
+})
+
+test('while a session works its time is only looked at with the minute', async ($, on) => {
+  const { clock, asked } = due(on, START_AT + 20_000)
+  await $.session.start(START)
+  await clock.advance(1_500)
+  await $.turn.start({ text: 'los', turnId: 't' } as never)
+  await clock.advance(50_000)
+  expect(asked.some(q => q.ask === 'take')).toBe(false)
+  await clock.advance(10_000)
+  expect(asked.filter(q => q.ask === 'take').length).toBe(1)
+})
+
+test('a reload of the plugin is no new session, another conversation is', async ($, on) => {
+  const { clock, asked } = world(on, () => DRAWN)
+  on('classic.SessionStart', () => ({}) as never)
+  await $.session.start(START)
+  await clock.advance(1_500)
+  expect(asked.at(-1)?.since).toBe(START_AT / 1000)
+  await $.session.start(START)
+  await clock.advance(60_000)
+  expect(asked.at(-1)?.since).toBe(START_AT / 1000)
+  await $.classic.SessionStart({ source: 'compact' } as never)
+  await clock.advance(60_000)
+  expect(asked.at(-1)?.since).toBe(START_AT / 1000)
+  await $.classic.SessionStart({ source: 'resume' } as never)
+  await clock.advance(60_000)
+  expect(asked.at(-1)?.since).toBeGreaterThan(START_AT / 1000 + 100)
+})
+
+test('a button that changes nothing says why', async ($, on) => {
+  const toasts: string[] = []
+  const { clock } = world(on, q => ({
+    ...DRAWN,
+    ...(q.ask === 'wake' ? { say: 'Das hat nicht geklappt: Datenträger voll' } : {}),
+    offer: { text: 'Vom Limit gestoppt', button: 'Automatisch weiter', isFree: false, isWaiting: false },
+  }))
+  on('ui.toast', ($, e) => {
+    toasts.push(String((e as { text?: string }).text))
+
+    return { value: undefined } as never
+  })
+  await $.session.start(START)
+  await clock.advance(1_500)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await ui.press({ key: 'go-on' })
+  expect(toasts).toEqual(['Das hat nicht geklappt: Datenträger voll'])
+  await ui.unmount()
+})
+
+test('a limit is reported with a fresh card, another error only as such, a helper not at all', async ($, on) => {
   const { clock, asked } = world(on, () => DRAWN)
   on('classic.StopFailure', () => ({}) as never)
   await $.session.start(START)
   await clock.advance(1_500)
-  await $.classic.StopFailure({ error: 'server_error' } as never)
-  expect(asked.some(q => q.ask === 'limit')).toBe(false)
   await $.classic.StopFailure({ error: 'rate_limit', agent_id: 'helper' } as never)
-  expect(asked.some(q => q.ask === 'limit')).toBe(false)
+  await $.classic.StopFailure({ error: 'server_error', agent_id: 'helper' } as never)
+  expect(asked.some(q => q.ask)).toBe(false)
+  await $.classic.StopFailure({ error: 'server_error' } as never)
+  expect(asked.map(q => q.ask).filter(Boolean)).toEqual(['refused'])
   await $.classic.StopFailure({ error: 'rate_limit' } as never)
   expect(asked.at(-1)?.ask).toBe('limit')
   expect(asked.at(-1)?.usage).toEqual({ plan: { status: 'ok' } })

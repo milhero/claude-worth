@@ -119,20 +119,29 @@ def _from_cache(env, who):
     return {"plan": plan[0] if plan else None, "windows": [w for w in found if w]}
 
 
+def _open(windows, now=None):
+    """Those that have not reset since."""
+    now = now or datetime.now(timezone.utc)
+    return [w for w in windows or [] if isinstance(w, dict)
+            and (not w.get("resets_at") or sources._from_iso(w["resets_at"]) > now)]
+
+
+def looked_up(env=None):
+    """The windows of the login the terminal uses, whatever the app says."""
+    return _open(_from_cache(env, account.identity(env))["windows"])
+
+
 def limits(env=None, now=None):
     """{"plan", "windows"}: the app's reading while it is fresh, else the lookup.
 
     Someone who works in the app and has another login in a terminal wants to
     see the app's. A window that has reset since says nothing any more.
     """
-    now = now or datetime.now(timezone.utc)
     age = cache.age(reading_path(env))
     known = _read_json(reading_path(env)) if age is not None and age <= cache.MAX_AGE else {}
     if not known.get("plan") and not known.get("windows"):
         known = _from_cache(env, account.identity(env))
-    windows = [w for w in known.get("windows") or [] if isinstance(w, dict)
-               and (not w.get("resets_at") or sources._from_iso(w["resets_at"]) > now)]
-    return {"plan": known.get("plan"), "windows": windows}
+    return {"plan": known.get("plan"), "windows": _open(known.get("windows"), now)}
 
 
 def contract_windows(windows, lang="en"):

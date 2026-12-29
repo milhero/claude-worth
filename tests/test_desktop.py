@@ -400,6 +400,31 @@ class TestGoingOn(Desk):
         self.assertIsNone(self.ask(rate_limits=own)["offer"])
         self.assertIsNotNone(self.ask(ask="limit", rate_limits=own)["offer"])
 
+    def test_of_two_numbers_for_one_window_the_higher_counts(self):
+        older = [{"kind": "seven_day", "percentUsed": 97, "resetsAt": RESET}]
+        self.assertIsNotNone(self.ask(usage=self.FULL, ask="limit", rate_limits=older)["offer"])
+        awake.cancel("s")
+        self.assertIsNotNone(self.ask(ask="limit", rate_limits=older)["offer"])
+
+    def test_the_week_of_another_login_delays_nothing(self):
+        def iso(when):
+            return when.strftime("%Y-%m-%dT%H:%M:%SZ")
+        late = iso(SOON + timedelta(days=4))
+        live.remember({"plan": {"status": "ok", "plan": "Ultra", "windows": [
+            {"label": "Weekly · all models", "percentUsed": 40, "resetsAt": late},
+            {"label": "Weekly · Fable", "percentUsed": 100, "resetsAt": late}]}})
+        own = [{"kind": "five_hour", "percentUsed": 100, "resetsAt": RESET},
+               {"kind": "seven_day", "percentUsed": 60, "resetsAt": iso(SOON + timedelta(days=2))}]
+        self.ask(ask="limit", rate_limits=own, model="claude-fable-5-2")
+        self.assertLess(awake.booked("s")["at"], SOON.timestamp() + 200)
+
+    def test_a_window_names_its_model_in_words_for_people(self):
+        for label, model, is_own in (
+                ("Fable", "claude-fable-5-2", True), ("Fable 5", "claude-fable-5-2", True),
+                ("Sonnet only", "claude-sonnet-5-6", True), ("Claude Fable", "claude-opus-5-6", False),
+                ("Fable 5", "claude-opus-5-6", False), (None, "claude-opus-5-6", True)):
+            self.assertEqual(desktop.applies({"model": label}, model), is_own, (label, model))
+
     def test_opened_long_after_the_reset_it_only_offers(self):
         self.ask(ask="keep_going", args="on")
         self.stopped()
@@ -423,7 +448,64 @@ class TestGoingOn(Desk):
             again = self.ask(ask="limit")["wake"]["at"] / 1000
             self.assertAlmostEqual(again, time.time() + awake.RETRY_AFTER, delta=5)
         self.assertTrue(self.is_woken())
-        self.assertIsNone(self.ask(ask="limit")["wake"])
+        # Then it says that it stands still, and can be told to go on once more.
+        drawn = self.ask(ask="limit")
+        self.assertIsNone(drawn["wake"])
+        self.assertIn("interrupted", drawn["offer"]["text"])
+        self.assertTrue(drawn["offer"]["isFree"])
+        self.assertEqual(awake.all_booked(going=True), [])
+        self.assertIn("go_on", self.ask(ask="wake", args="now"))
+        self.assertIsNotNone(self.ask(ask="refused")["wake"])
+
+    def test_an_error_right_after_waking_is_not_the_end(self):
+        """No network yet after a sleep, for example."""
+        self.assertEqual([self.ask(ask="refused")[k] for k in ("offer", "wake")], [None, None])
+        self.stopped()
+        self.ask(ask="wake", args="reset")
+        self.assertTrue(self.is_woken())
+        self.assertIsNotNone(self.ask(ask="refused", working=True)["wake"])
+        # Much later it is work that broke off: nothing begins again by itself.
+        awake.book("s", time.time() - 1, "go", limit=True, taken=time.time() - 3600)
+        drawn = self.ask(ask="refused", working=True)
+        self.assertEqual((drawn["wake"], bool(drawn["offer"])), (None, True))
+
+    def test_stopped_again_right_after_waking_it_waits_on(self):
+        self.stopped()
+        self.ask(ask="wake", args="reset")
+        self.assertTrue(self.is_woken())
+        self.assertIsNotNone(self.stopped()["wake"])
+        # The work of an hour ago is done with; this is a stop of its own.
+        awake.book("s", time.time() - 3600, "go", limit=True, taken=time.time() - 3600)
+        drawn = self.stopped()
+        self.assertEqual((drawn["wake"], bool(drawn["offer"])), (None, True))
+
+    def test_nothing_is_offered_to_a_session_at_work(self):
+        self.stopped()
+        self.assertIsNone(self.ask(working=True)["offer"])
+        self.ask(ask="wake", args="reset")
+        self.assertIsNotNone(self.ask(working=True)["wake"])
+        self.pass_the_reset()
+        self.assertIsNone(self.ask(working=True)["wake"])
+        self.assertIsNotNone(self.ask()["wake"])
+
+    def test_the_button_does_not_wait_for_helpers(self):
+        self.stopped()
+        self.pass_the_reset()
+        self.process("s")       # busy with them, while the session itself stands still
+        self.assertIn("go_on", self.ask(ask="wake", args="now"))
+
+    def test_a_named_time_taken_back_leaves_the_reset(self):
+        for start in ("off", "reset"):
+            self.stopped()
+            self.ask(ask="wake", args=start)
+            at = awake.booked("s")["at"]
+            self.ask(ask="wake", args="3 min")
+            self.ask(ask="wake", args="5 min")
+            self.assertLess(awake.booked("s")["at"], time.time() + 400)
+            drawn = self.ask(ask="wake", args="off")
+            self.assertFalse(drawn["offer"]["isFree"])
+            self.assertEqual(awake.booked("s")["at"], at)
+            self.assertIn("limit has reset", awake.booked("s")["text"])
 
     def test_what_was_declined_stays_so_until_the_reset(self):
         self.ask(ask="keep_going", args="on")
@@ -622,6 +704,17 @@ class TestHolding(Desk):
         self.assertTrue(2600 < took < 2800, took)
         # Work it does later is again the person's own.
         self.process("s")
+        self.assertEqual(awake.needs(False), (False, []))
+
+    def test_helpers_still_at_work_belong_to_what_it_was_woken_for(self):
+        self.process("s", status="idle")
+        awake.book("s", time.time() - 1, "go", limit=True)
+        self.assertIsNotNone(awake.take("s"))
+        self.process("s")       # busy as long as a helper runs
+        self.ask(ask="settle", agents=2)
+        self.assertEqual(awake.needs(False), (True, []))
+        self.awake.assert_called_once_with()
+        self.ask(ask="settle", agents=0)
         self.assertEqual(awake.needs(False), (False, []))
 
     def test_a_closed_session_holds_nothing(self):
