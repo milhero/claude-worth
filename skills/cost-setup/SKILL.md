@@ -22,9 +22,10 @@ Projects are detected automatically: the git repository a path lives in, worktre
 - a monorepo the user wants split into parts (rule per subfolder),
 - several repositories that are one project,
 - folders without git that hold real work (or a `project_roots` entry in `config.json` for a folder that contains many such projects),
-- side work that should only count when nothing else was touched (rank `secondary`).
+- side work that should only count when nothing else was touched (rank `secondary`),
+- work steered from one folder while its files lie in many others: `"sessions": true` gives everything a session started there does to the project.
 
-Ask the user to confirm, then write the rules file named in `rules.path` (format: `{"rules": [{"prefix": "...", "project": "...", "rank": "project|secondary|neutral"}]}`; the longest prefix wins, `~` is allowed, a prefix ending in `-` matches the start of a folder name).
+Ask the user to confirm, then write the rules file named in `rules.path` (format: `{"rules": [{"prefix": "...", "project": "...", "rank": "project|secondary|neutral"}]}`; the longest prefix wins, `~` is allowed, a prefix ending in `-` matches the start of a folder name, one starting with `*/` a folder of that name anywhere).
 
 Test benches, clones and side folders are shown under their main project. Run `costs --families`, show the user the list with its reasons and ask what is wrong or missing. Correct it with `"parent"` in the rule of the part: a project name puts it there, `""` keeps it apart.
 
