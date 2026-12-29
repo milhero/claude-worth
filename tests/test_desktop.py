@@ -261,6 +261,19 @@ class TestGoingOn(Desk):
                          {"theme": "traffic", "own": 1, "keep_going": True})
         self.assertFalse(self.ask(ask="keep_going")["keep_going"])
 
+    def test_keeping_the_cache_warm_is_a_switch_with_hours(self):
+        self.assertEqual(self.ask()["keep_warm"], 0)
+        said = self.ask(ask="keep_warm", args="on")
+        self.assertEqual(said["keep_warm"], 4)
+        self.assertIn("4 hours", said["say"])
+        self.assertEqual(said["words"]["warm_on"], said["say"])
+        self.assertFalse(said["keep_going"])
+        self.assertEqual(self.ask(ask="keep_warm", args="aus")["keep_warm"], 0)
+
+    def test_hours_that_make_no_sense_do_no_harm(self):
+        for held, hours in ((1.5, 1.5), (99, 24), (-1, 0), ("4", 0), (True, 0), (None, 0)):
+            self.assertEqual(desktop.warm_hours({"keep_warm": True, "keep_warm_hours": held}), hours)
+
 
 class Machine:
     def __init__(self, battery=False):

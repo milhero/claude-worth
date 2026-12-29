@@ -3,6 +3,8 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
+import { begun, isDue } from '../hooks/warm'
+
 const BAND = {
   plugin: 'worth',
   component: 'AbovePrompt',
@@ -41,16 +43,34 @@ const DRAWN = {
   agents: '3 Agenten arbeiten',
   wake: null as null | { at: number; text: string; isLimit: boolean },
   keep_going: false,
+  keep_warm: 0,
   card_age: 0,
-  words: { details: 'Einzelheiten', turn_on: 'Einschalten', turn_off: 'Ausschalten', cancel: 'Abbrechen' },
+  words: {
+    details: 'Einzelheiten',
+    turn_on: 'Einschalten',
+    turn_off: 'Ausschalten',
+    cancel: 'Abbrechen',
+    warm_on: 'An.',
+    warmed: 'Zuletzt um',
+  },
 }
+
+const HOUR = 3_600_000
+const START_AT = 1_000_000
 
 /** The engine beneath the mod; Python answers by `reply`. */
 function world(on: On, reply: (question: Record<string, unknown>) => object | null) {
   const asked: Record<string, unknown>[] = []
   const folders: unknown[] = []
   const submitted: string[] = []
-  const clock = mock.clock(on, { now: 1_000_000 })
+  const clock = mock.clock(on, { now: START_AT })
+  // The conversation was cached when the session began, for an hour.
+  const cache = {
+    now: { isWarm: true, ttl: '1h', expiresAt: START_AT + HOUR, recacheTokens: 200_000 } as object | undefined,
+    model: 'opus',
+    asked: [] as number[],
+    reply: { isAnswered: true, text: 'ok', usage: { cache_read_input_tokens: 200_000, cache_creation_input_tokens: 90 } } as object,
+  }
   mock.env(on, { HOME: '/home/ada' })
   on('fs.read', () => ({ value: '{"python": "/opt/python"}' }) as never)
   on('process.run', ($, e) => {
@@ -75,7 +95,13 @@ function world(on: On, reply: (question: Record<string, unknown>) => object | nu
   on('session.cwd', () => ({ value: '/work' }) as never)
   on('session.root', () => ({ value: '/work' }) as never)
   on('session.info', () => ({ value: { transcriptPath: '/t.jsonl' } }) as never)
-  on('session.usage', () => ({ value: { rateLimits: [], cost: { usd: 2.5 } } }) as never)
+  on('session.usage', () => ({ value: { rateLimits: [], cost: { usd: 2.5 }, promptCache: cache.now } }) as never)
+  on('session.model', () => ({ value: cache.model }) as never)
+  on('model.fork', () => {
+    cache.asked.push(clock.now())
+
+    return { value: cache.reply } as never
+  })
   on('agent.list', () => ({ value: [{ status: 'running' }, { status: 'completed' }] }) as never)
   on('tool.call', () => ({ result: {}, text: '{"plan": {"status": "ok"}}' }) as never)
   on('command.register', () => ({ value: undefined }) as never)
@@ -87,7 +113,7 @@ function world(on: On, reply: (question: Record<string, unknown>) => object | nu
     return { text: e.text } as never
   })
 
-  return { asked, folders, submitted, clock }
+  return { asked, cache, folders, submitted, clock }
 }
 
 const START = { cwd: '/work', surface: 'desktop', isInteractive: true } as const
@@ -177,4 +203,81 @@ test('a limit is reported with a fresh card, other errors are not', async ($, on
   await $.classic.StopFailure({ error: 'rate_limit' } as never)
   expect(asked.at(-1)?.ask).toBe('limit')
   expect(asked.at(-1)?.usage).toEqual({ plan: { status: 'ok' } })
+})
+
+test('in a pause the cache is read once before it runs out, unseen, and not for ever', async ($, on) => {
+  const { clock, cache, submitted } = world(on, () => ({ ...DRAWN, gauges: [], keep_warm: 1 }))
+  await $.session.start(START)
+  await clock.advance(50 * 60_000)
+  expect(cache.asked.length).toBe(0)
+  await clock.advance(9 * 60_000)
+  expect(cache.asked.length).toBe(1)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /Zuletzt um \d\d:\d\d/ })).toBeDefined()
+  await ui.unmount()
+  await clock.advance(58 * 60_000) // over the next time it would run out
+  expect(cache.asked.length).toBe(1)
+  expect(submitted).toEqual([])
+})
+
+test('a request keeps the cache for its whole life, and upkeep has an end', () => {
+  const cache = { isWarm: true, ttl: '1h', expiresAt: HOUR, recacheTokens: 200_000 } as const
+  const minutes = (n: number) => n * 60_000
+  const pause = begun(0, 'opus')
+  expect(isDue(pause, cache, minutes(51), 4, 0)).toBe(false)
+  expect(isDue(pause, cache, minutes(53), 4, 0)).toBe(true)
+  expect(isDue(pause, cache, minutes(61), 4, 0)).toBe(false)
+  // Kept at 53: good until 113, whatever the main conversation says.
+  const kept = { ...pause, sent: 1, warmUntil: minutes(113) }
+  expect(isDue(kept, cache, minutes(55), 4, 0)).toBe(false)
+  expect(isDue(kept, cache, minutes(106), 4, 0)).toBe(true)
+  expect(isDue(kept, cache, minutes(106), 1.5, 0)).toBe(false)
+  expect(isDue({ ...kept, sent: 10 }, cache, minutes(106), 24, 0)).toBe(false)
+  // Five minutes: later, and less often.
+  const short = { ...cache, ttl: '5m', expiresAt: minutes(5) } as const
+  expect(isDue(pause, short, minutes(3), 4, 0)).toBe(false)
+  expect(isDue(pause, short, minutes(4), 4, 0)).toBe(true)
+  expect(isDue({ ...pause, sent: 6 }, short, minutes(4), 4, 0)).toBe(false)
+})
+
+test('the cache is left alone when that is off, cold, small, near a limit or on another model', async ($, on) => {
+  let drawn: object = { ...DRAWN, gauges: [], keep_warm: 0 }
+  const { clock, cache } = world(on, () => drawn)
+  const warm = cache.now
+  await $.session.start(START)
+  await clock.advance(53 * 60_000)
+  expect(cache.asked.length).toBe(0) // off
+  drawn = { ...DRAWN, gauges: [{ ...DRAWN.gauges[0], percent: 95 }], keep_warm: 4 }
+  await clock.advance(60_000)
+  expect(cache.asked.length).toBe(0) // near a limit
+  drawn = { ...DRAWN, gauges: [], keep_warm: 4 }
+  cache.now = { ...warm, recacheTokens: 9_000 }
+  await clock.advance(60_000)
+  expect(cache.asked.length).toBe(0) // small
+  cache.now = { ...warm, recacheTokens: undefined }
+  await clock.advance(60_000)
+  expect(cache.asked.length).toBe(0) // just compacted
+  cache.now = warm
+  cache.model = 'haiku'
+  await clock.advance(60_000)
+  expect(cache.asked.length).toBe(0) // another model
+  cache.model = 'opus'
+  cache.now = undefined
+  await clock.advance(4 * 60_000)
+  expect(cache.asked.length).toBe(0) // nothing cached
+  cache.now = warm
+  await clock.advance(60_000)
+  expect(cache.asked.length).toBe(0) // run out meanwhile
+})
+
+test('a request that finds the cache cold is the last one until the next turn', async ($, on) => {
+  const { clock, cache } = world(on, () => ({ ...DRAWN, gauges: [], keep_warm: 4 }))
+  cache.reply = {
+    isAnswered: true,
+    text: 'ok',
+    usage: { cache_read_input_tokens: 0, cache_creation_input_tokens: 200_000 },
+  }
+  await $.session.start(START)
+  await clock.advance(59 * 60_000)
+  expect(cache.asked.length).toBe(1)
 })

@@ -18,12 +18,14 @@ export type View = {
   agents: string
   wake: { at: number; text: string; isLimit: boolean } | null
   keep_going: boolean
+  /** For how many hours of a pause the prompt cache is kept warm; 0 is off. */
+  keep_warm: number
   card_age: number | null
   words: Record<string, string>
 }
 
 declare module 'claude-code' {
   interface PluginState {
-    worth: { view: Shaped<View | null> }
+    worth: { view: Shaped<View | null>; warmed: Shaped<string> }
   }
 }
