@@ -37,16 +37,17 @@ const PANE = {
 const DRAWN = {
   plan: 'Ultra',
   gauges: [
-    { id: 'weekly_all', label: 'Woche', percent: 8, level: 'ok', reset: 'neu morgen 07:00', pace: 92, pace_text: 'gleichmäßig wären 92 %' },
-    { id: 'weekly_scoped:Fable', label: 'Fable', percent: 84, level: 'crit', reset: '', pace: null, pace_text: '' },
+    { id: 'weekly_all', label: 'Woche', title: 'Woche', percent: 8, level: 'ok', applies: true, reset: 'neu ab morgen 07:00', pace: 92, pace_text: '92 % der Zeit vorbei' },
+    { id: 'weekly_scoped:Fable', label: 'Fable', title: 'Woche, nur Fable', percent: 84, level: 'crit', applies: true, reset: '', pace: null, pace_text: '' },
   ],
   today: { label: 'heute', total: '41 $', projects: [{ name: 'aurora', usd: '41,00 $', share: 100 }] },
-  project: { name: 'aurora', label: 'aurora, insgesamt', usd: '512 $', total: '512,40 $' },
+  project: { name: 'aurora', label: 'aurora, bisher insgesamt', usd: '512 $', total: '512,40 $' },
   context: { label: 'Kontext', percent: 56, level: 'warn' },
   show: { limits: true, project: true, today: true, context: false },
   agents: '3 Agenten arbeiten',
   wake: null as null | { at: number; text: string; isLimit: boolean },
-  offer: false,
+  offer: null as null | { text: string; button: string; isFree: boolean; isWaiting: boolean },
+  resumed: false,
   keep_going: false,
   keep_warm: 0,
   card_age: 0,
@@ -55,8 +56,8 @@ const DRAWN = {
     turn_on: 'Einschalten',
     turn_off: 'Ausschalten',
     cancel: 'Abbrechen',
-    stopped: 'Vom Limit gestoppt',
-    offer: 'Weiter, sobald frei',
+    worth: 'Wert',
+    unit: ' %',
     warm_on: 'An.',
     warmed: 'Zuletzt um',
     show: 'Einblenden',
@@ -124,13 +125,17 @@ function world(on: On, reply: (question: Record<string, unknown>) => object | nu
   on('command.register', () => ({ value: undefined }) as never)
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('ui.open', () => ({ value: { isPlaced: true } }) as never)
+  const inbox = { isShut: false }
   on('prompt.submit', ($, e) => {
+    if (inbox.isShut) {
+      return { drop: 'nicht jetzt' }
+    }
     submitted.push(e.text)
 
     return { text: e.text } as never
   })
 
-  return { asked, cache, folders, submitted, usages, clock }
+  return { asked, cache, folders, inbox, submitted, usages, clock }
 }
 
 const START = { cwd: '/work', surface: 'desktop', isInteractive: true } as const
@@ -148,7 +153,7 @@ test('one quiet line in the app, none in the terminal', async ($, on) => {
     const ui = await $.ui.mount({ ...BAND, surface })
     expect(await ui.find({ type: 'Text', text: /Ultra/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /84 %/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /41 \$ heute/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /heute 41 \$/ })).toBeDefined()
     await ui.unmount()
   }
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
@@ -165,9 +170,9 @@ const line = async ($: Parameters<TestBody>[0], columns: number) => {
     plan: await has(/^Ultra$/),
     limits: await has(/^Woche$/),
     project: await has(/^aurora 512 \$$/),
-    today: await has(/^41 \$ heute$/),
+    today: await has(/^heute 41 \$$/),
     context: await has(/^Kontext$/),
-    reset: await has(/^neu morgen/),
+    reset: await has(/^neu ab morgen/),
     details: (await ui.find({ key: 'details' })) !== undefined,
   }
   await ui.unmount()
@@ -188,7 +193,9 @@ test('the line shows what is switched on', async ($, on) => {
 })
 
 test('with less room the line leaves out what matters least', async ($, on) => {
-  const { clock } = world(on, () => ({ ...DRAWN, show: { ...DRAWN.show, context: true } }))
+  const calm = DRAWN.gauges.map(one => ({ ...one, percent: 8, level: 'ok' }))
+  let gauges = calm
+  const { clock } = world(on, () => ({ ...DRAWN, gauges, show: { ...DRAWN.show, context: true } }))
   await $.session.start(START)
   await clock.advance(1_500)
   const all = ['plan', 'limits', 'project', 'today', 'context', 'reset', 'details']
@@ -196,8 +203,12 @@ test('with less room the line leaves out what matters least', async ($, on) => {
   expect(await line($, 140)).toEqual(all)
   expect(await line($, 90)).toEqual(without('reset'))
   expect(await line($, 75)).toEqual(without('reset', 'context'))
-  expect(await line($, 60)).toEqual(without('reset', 'context', 'today'))
+  expect(await line($, 60)).toEqual(['plan', 'limits', 'context', 'details'])
   expect(await line($, 40)).toEqual(['plan', 'limits', 'details'])
+  // Near a limit, its end comes before what the work is worth.
+  gauges = DRAWN.gauges
+  await clock.advance(60_000)
+  expect(await line($, 75)).toEqual(['plan', 'limits', 'reset', 'details'])
 })
 
 test('the pane has a switch for each part, and quick clicks are asked in turn', async ($, on) => {
@@ -213,7 +224,7 @@ test('the pane has a switch for each part, and quick clicks are asked in turn', 
   await $.session.start(START)
   await clock.advance(1_500)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await ui.find({ type: 'Text', text: /aurora, insgesamt/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /aurora, bisher insgesamt/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /512,40 \$/ })).toBeDefined()
   expect((await ui.find({ key: 'show-context' }))?.text).toBe('Einblenden')
   await Promise.all([ui.press({ key: 'show-context' }), ui.press({ key: 'show-today' })])
@@ -275,7 +286,7 @@ test('the pane marks where even use would be, only where that is known', async (
   await clock.advance(1_500)
   for (const surface of ['desktop', 'terminal'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
-    expect(await ui.find({ type: 'Text', text: /gleichmäßig wären 92 %/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /92 % der Zeit vorbei/ })).toBeDefined()
     expect((await ui.findAll({ key: 'pace' })).length).toBe(1)
     await ui.unmount()
   }
@@ -306,7 +317,11 @@ test('a booked time is handed in once, when it has come', async ($, on) => {
 })
 
 /** Python's part of it: stopped, asked to go on, settled. */
-function limited(on: On, start: 'free' | 'offer' | 'wake' = 'offer') {
+function limited(
+  on: On,
+  start: 'free' | 'offer' | 'wake' = 'offer',
+  more: { isFree?: boolean; isWaiting?: boolean } = {},
+) {
   let now = start
   const made = world(on, q => {
     if (q.ask === 'limit') {
@@ -319,8 +334,21 @@ function limited(on: On, start: 'free' | 'offer' | 'wake' = 'offer') {
 
     return {
       ...DRAWN,
-      offer: now === 'offer',
-      wake: now === 'wake' ? { at: START_AT + HOUR, text: 'weiter morgen 07:01', isLimit: true } : null,
+      ...(q.args === 'now' ? { go_on: 'Mach weiter' } : {}),
+      offer:
+        now === 'offer'
+          ? {
+              text: more.isFree ? 'Das Limit ist wieder frei' : 'Vom Limit gestoppt',
+              button: more.isFree ? 'Jetzt weitermachen' : 'Automatisch weiter ab morgen 07:01',
+              isFree: false,
+              isWaiting: false,
+              ...more,
+            }
+          : null,
+      wake:
+        now === 'wake'
+          ? { at: START_AT + HOUR, text: 'Geht morgen 07:01 automatisch weiter', isLimit: true }
+          : null,
     }
   })
   on('classic.StopFailure', () => ({}) as never)
@@ -336,16 +364,41 @@ test('a session the limit stopped goes on after one press, in the app and in the
   await clock.advance(1_500)
   for (const surface of ['desktop', 'terminal'] as const) {
     const ui = await $.ui.mount({ ...BAND, surface })
-    expect((await ui.find({ key: 'go-on' }))?.text).toBe('Weiter, sobald frei')
+    expect((await ui.find({ key: 'go-on' }))?.text).toBe('Automatisch weiter ab morgen 07:01')
+    expect(await ui.find({ type: 'Text', text: /Vom Limit gestoppt/ })).toBeDefined()
     await ui.press({ key: 'go-on' })
     expect(asked.at(-1)).toMatchObject({ ask: 'wake', args: 'reset' })
-    expect(await ui.find({ type: 'Text', text: /weiter morgen 07:01/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /Geht morgen 07:01/ })).toBeDefined()
     expect(await ui.find({ key: 'go-on' })).toBeUndefined()
     await ui.press({ key: 'cancel-wake' })
     expect(asked.at(-1)).toMatchObject({ ask: 'wake', args: 'off' })
-    expect(await ui.find({ type: 'Text', text: /weiter morgen/ })).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: /Geht morgen/ })).toBeUndefined()
     await ui.unmount()
     await $.classic.StopFailure({ error: 'rate_limit' } as never)
+  }
+})
+
+test('after the reset one press goes on at once', async ($, on) => {
+  const { clock, asked, submitted } = limited(on, 'offer', { isFree: true })
+  await $.session.start(START)
+  await clock.advance(1_500)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(submitted).toEqual([])
+  await ui.press({ key: 'go-on' })
+  await clock.advance(1_000)
+  expect(asked.some(q => q.ask === 'wake' && q.args === 'now')).toBe(true)
+  expect(submitted).toEqual(['Mach weiter'])
+  await ui.unmount()
+})
+
+test('the terminal keeps quiet where Claude Code itself says that it goes on', async ($, on) => {
+  const { clock } = limited(on, 'offer', { isWaiting: true })
+  await $.session.start(START)
+  await clock.advance(1_500)
+  for (const [surface, isDrawn] of [['desktop', true], ['terminal', false]] as const) {
+    const ui = await $.ui.mount({ ...BAND, surface })
+    expect((await ui.find({ key: 'go-on' })) !== undefined).toBe(isDrawn)
+    await ui.unmount()
   }
 })
 
@@ -357,6 +410,7 @@ test('a session that finished is no longer waited for; one the limit stopped is'
   const end = { answer: '', durationMs: 1, isAborted: false, turnId: 't' }
   await $.turn.complete({ ...end, reason: 'error' } as never)
   await $.turn.complete({ ...end, reason: 'answer', agentId: 'helper' } as never)
+  await $.prompt.submit({ text: 'eine Aufgabe ist fertig', origin: { kind: 'task-notification' } } as never)
   await clock.advance(1_000)
   expect(settled()).toBe(0)
   await $.turn.complete({ ...end, reason: 'answer' } as never)
@@ -365,6 +419,36 @@ test('a session that finished is no longer waited for; one the limit stopped is'
   await $.turn.complete({ ...end, reason: 'answer' } as never)
   await clock.advance(1_000)
   expect(settled()).toBe(1)
+})
+
+test('a session that ends while its stop is still being noted is settled after it', async ($, on) => {
+  const { clock, asked } = limited(on, 'free')
+  await $.session.start(START)
+  await clock.advance(1_500)
+  const stop = $.classic.StopFailure({ error: 'rate_limit' } as never)
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't', reason: 'answer' } as never)
+  await stop
+  await clock.advance(1_000)
+  const last = asked.map(q => q.ask).filter(Boolean)
+  expect(last).toEqual(['limit', 'settle'])
+})
+
+test('a prompt that did not get in is tried again', async ($, on) => {
+  let isBooked = true
+  const { clock, asked, inbox } = world(on, q => {
+    const isDue = q.ask === 'take' && isBooked
+    isBooked &&= !isDue
+
+    return {
+      ...DRAWN,
+      ...(isDue ? { go_on: 'Mach weiter' } : {}),
+      wake: isBooked ? { at: START_AT + 60_000, text: '', isLimit: true } : null,
+    }
+  })
+  inbox.isShut = true
+  await $.session.start(START)
+  await clock.advance(120_000)
+  expect(asked.filter(q => q.ask === 'refused').length).toBe(1)
 })
 
 test('a session at work is not told to go on', async ($, on) => {
@@ -393,6 +477,8 @@ test('a limit is reported with a fresh card, other errors are not', async ($, on
   await $.session.start(START)
   await clock.advance(1_500)
   await $.classic.StopFailure({ error: 'server_error' } as never)
+  expect(asked.some(q => q.ask === 'limit')).toBe(false)
+  await $.classic.StopFailure({ error: 'rate_limit', agent_id: 'helper' } as never)
   expect(asked.some(q => q.ask === 'limit')).toBe(false)
   await $.classic.StopFailure({ error: 'rate_limit' } as never)
   expect(asked.at(-1)?.ask).toBe('limit')

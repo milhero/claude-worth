@@ -2,10 +2,16 @@
 
 ## 1.6.0
 
-- When a limit stops a session, a button above the prompt lets it go on after the reset, in the desktop app and in the terminal. Until now that took the switch for all sessions or a command.
-- Finished sessions are left alone more strictly: a session that went on in another way and came to its end before the reset is no longer woken, nor is one that is at work already.
-- Turning the switch off also frees sessions that were waiting because of it; turning it on takes in those a limit holds at that moment.
-- With several limits full at once, `/worth wake reset` waits for the last of them.
+- When a limit stops a session, a button above the prompt lets just that one continue after the reset, and says when. Until now that took the switch for all sessions or a command. After the reset it reads "Continue now".
+- In the terminal the button appears where Claude Code does not continue by itself: resets more than a day away, or its own setting turned off.
+- Finished sessions are left alone more strictly. A session that came to its end in another way before the reset is no longer woken, nor is one that is at work already, one that was opened again long after the reset, or one whose helper was stopped.
+- The computer now stays awake until the work it was woken for is done, also with the switch off, and no longer for sessions that were closed.
+- Only limits of the session's own model count. A full week of another model delayed a session by days, and kept the cache from being kept warm.
+- At a stop the session's own numbers count, so an older shared reading no longer hides that the limit is full.
+- If the limit still stands right after the reset, the session tries again a few times. What you cancelled stays cancelled until the reset.
+- `/worth continue` and `/worth warm` without on or off only say how they stand.
+- Clearer words: "95% of the time gone" beside a limit, "Worth" before the amounts, and a note that they are no bill. The pane shows a stopped or waiting session first, and says so if costs are not tracked.
+- `/worth wake 30 sec` is no longer read as hours, and a clock time holds across a clock change.
 
 ## 1.5.0
 

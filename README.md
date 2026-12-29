@@ -1,11 +1,13 @@
 # claude-worth
 
-What your work with Claude Code is worth, per project, against what your subscription really costs. And your limits, always in view: in the status line of the terminal and above the prompt in the desktop app.
+See which projects use up your Claude subscription, and what the same work would have cost at API prices. claude-worth spreads your real invoices over your projects, in your currency, and keeps your limits in view: in the status line of the terminal and above the prompt in the desktop app.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/costs-dark.png">
   <img alt="The cost report: API value, share, subscription and compute time per project, and how much work the subscription bought" src="docs/images/costs-light.png">
 </picture>
+
+*Example data.*
 
 Claude Code deletes its logs after 30 days, and `/usage` shows your limits only when you ask. claude-worth keeps an archive of every session, prices the work per project at API list prices, spreads your real subscription invoices over the days you worked, and keeps the weekly limit, the model-specific weekly limit, the five-hour window and the context on screen.
 
@@ -24,7 +26,9 @@ As a plugin, inside Claude Code:
 /worth:setup
 ```
 
-Or from a clone:
+In sessions that are already open, `/reload-plugins` loads it. To see the last 30 days at once, without setting anything up: `/worth:costs`. The subscription column appears once your invoices are entered, see below.
+
+Or from a clone, for the status line and the cost report alone (the line in the desktop app, continuing after a limit and keeping the cache warm come with the plugin):
 
 ```bash
 git clone https://github.com/milhero/claude-worth.git
@@ -34,11 +38,17 @@ python3 install.py            # on Windows: py install.py; --dry-run and --help 
 
 Both ways write the `statusLine` key and one `Stop` hook into your Claude Code `settings.json` (a backup of the file is kept, its permissions stay) and add a `claude-costs` command to `~/.local/bin` (skip it with `--no-command`). The hook keeps the cost archive growing where no status line runs, as in the Claude desktop app; it only starts the background update and returns at once. An existing status line is only replaced with `--force`, and comes back when you uninstall.
 
+To update: `/plugin marketplace update milhero`, then `/plugin update worth@milhero`. Plugins from other sources than Anthropic's do not update by themselves unless you turn that on for the marketplace in `/plugin`.
+
 To remove it, run `python3 install.py --uninstall`, or as a plugin user ask `/worth:setup` to remove it before `/plugin uninstall worth@milhero`. Your data (archive, invoices, rules) stays in `~/.claude/claude-statusline/` until you delete that folder.
 
 Needs Python 3.9 or newer, no packages. Works on Linux, macOS and Windows, with Claude Code 2.1.251 or newer. The line in the desktop app comes with the plugin and needs 2.1.287.
 
 Coming from the plugin `calm-statusline` (the earlier name): `/plugin uninstall calm-statusline@milhero`, `/plugin marketplace update milhero`, `/plugin install worth@milhero`, then `/worth:setup` once. Your settings and data stay where they are.
+
+### What runs on your computer
+
+Once the plugin is installed, it starts a short Python process about once a minute per open session, also before `/worth:setup`. It reads Claude Code's local logs and, at most every five minutes, asks an undocumented Anthropic endpoint for your limits, with the login Claude Code already has. The token goes to `api.anthropic.com` only and is never stored or printed. `"live_lookup": false` turns that request off. Continuing after a limit and keeping the cache warm are off until you switch them on. Nothing is sent to the author or anyone else.
 
 ## Cost per project
 
@@ -96,7 +106,7 @@ Files, all in `~/.claude/claude-statusline/`: `cost-rules.json` (rules), `invoic
 
 ## In the desktop app
 
-The app draws no status line. The plugin puts one quiet line above the prompt instead: plan, limits with their reset, the value of the project being worked on, as in the status line, and what today's work is worth. **Details** (or `/worth`) opens a pane with the limits, today's cost per project and the switches. What the line shows is up to you, see below; when it gets narrow, side details go first. A fine mark on each limit's bar shows where even use of the week or the five hours would be by now: a bar that ends before it leaves room, one that has passed it runs ahead. It refreshes once a minute, writes nothing into the conversation and costs no tokens.
+The app draws no status line. The plugin puts one quiet line above the prompt instead: plan, limits with their reset, the value of the project being worked on, as in the status line, and what today's work is worth. That is no bill, but what the work would have cost without a subscription. **Details** (or `/worth`) opens a pane with the limits, today's value per project and the switches. What the line shows is up to you, see below; when it gets narrow, side details go first. A fine mark on each limit's bar shows how much of the week or the five hours has passed: a bar that ends before it leaves room, one that has passed it runs ahead. It refreshes once a minute, writes nothing into the conversation and costs no tokens.
 
 Plan and limits are those of the app's own login, which may be another one than the terminal's. They come from the app itself.
 
@@ -111,23 +121,27 @@ Each part can be hidden and shown in the pane, or with a command. It holds for a
 | Today's work, all projects together | on | `/worth show today off` |
 | Context of the session, measured as the app does | off, the app shows it itself | `/worth show context on` |
 
-### Going on after a limit
+### Continuing after a limit
 
-When a full limit stops a session in the middle of its work, a button appears above the prompt, in the app and in the terminal: **Go on after the reset**. One press, and this session goes on by itself about a minute after the reset. The computer stays awake until then, except on battery.
+When a full limit stops a session in the middle of its work, a button appears above the prompt: **Auto-continue tomorrow 07:01**. One press, and this session continues by itself one to two minutes after the reset. The computer stays awake until then and until that work is done. Come back after the reset without having pressed it, and the button says **Continue now**.
 
-To have that without pressing anything, set `"keep_going": true` or turn on the switch in the pane. It is off by default. Then:
+To have that without pressing anything, set `"keep_going": true` or turn on the switch in the pane. It is off by default. Then every session a limit stops continues after the reset, and the computer does not fall asleep while a session is at work. The screen may still go dark.
 
-- Every session a limit stops goes on after the reset.
-- The computer does not fall asleep while a session is at work. The screen may still go dark.
+Only unfinished work is taken up again:
 
-Only unfinished work is taken up again. A session that came to its end is left alone, and so is one you wrote to yourself in the meantime. The prompt a session gets is marked as coming from claude-worth.
+- A session that came to its end is left alone, and so is one you wrote to yourself in the meantime.
+- A session that was closed at the reset does not start working when you open it later. It shows the button instead.
+- Another model's full week does not count, nor does a helper that was stopped.
+- The prompt a session gets is marked as coming from claude-worth.
 
-The same by command, and at a time of your choice:
+Keep the session open and the computer plugged in: a closed session cannot continue, and on battery the computer is not kept awake for waiting. Until a weekly reset that can be days. On Linux the computer is not kept awake at all; it has to be on at the reset.
+
+Claude Code has something of its own for this. In the terminal it [continues by itself](https://code.claude.com/docs/en/interactive-mode.md#wait-for-a-usage-limit-to-reset) when the reset is less than a day away; there the button only appears where Claude Code does not. In the app, the card of the five-hour limit offers a checkbox, that of the weekly limit does not. claude-worth adds the weekly limits, any time you name, and a computer that is awake when the time comes. Using both does no harm: a session that is at work already gets no second prompt.
 
 | Command | Effect |
 | --- | --- |
-| `/worth wake reset` | The button: this session goes on after the reset, unless it is done before |
-| `/worth wake 3 min`, `/worth wake 07:05` | This session goes on then, in any case |
+| `/worth wake reset` | The button: this session continues after the reset, unless it is done before |
+| `/worth wake 3 min`, `/worth wake 07:05` | This session continues then, unless it is at work at that moment |
 | `/worth wake off` | Nothing is booked any more |
 | `/worth continue on`, `/worth continue off` | The switch, for all sessions |
 | `/worth warm on`, `/worth warm off` | Keeping the cache warm, see below |
@@ -138,12 +152,13 @@ Claude Code keeps a conversation in the prompt cache for an hour on a subscripti
 
 - Nothing of it appears in the conversation, and Claude does not see it either.
 - It costs about a tenth of the input price of the conversation, once an hour; writing it again costs twice the input price. It uses your limits like any other request.
+- It cannot tell a finished conversation from a paused one, so it also keeps finished ones that are still open.
 - It ends after `keep_warm_hours` (4) without work in the session, near a limit (90 percent), and once upkeep has cost half of what writing again would. Conversations under 50,000 tokens are left alone.
 - The computer has to be on. It is not kept awake for this.
 
 ### How it stays awake
 
-One small background process asks the system for it and ends by itself when nothing is left to wait for. No admin rights, no system timer, nothing to clean up. On Windows it also sets a timer that wakes a computer you sent to sleep by hand, if your power plan allows wake timers. A sleeping Mac cannot be woken without root, so it is kept awake until the booked time; closing the lid still sends it to sleep, and the session then goes on when you open it. On battery only work in progress keeps the computer awake, waiting does not. The session has to stay open in the app.
+One small background process asks the system for it and ends by itself when nothing is left to wait for. No admin rights, no system timer, nothing to clean up. On Windows it also sets a timer that wakes a computer you sent to sleep by hand, if your power plan allows wake timers. A sleeping Mac cannot be woken without root, so it is kept awake until the booked time; closing the lid still sends it to sleep, and the session then continues when you open it. On battery only work in progress keeps the computer awake, waiting does not. The session has to stay open in the app.
 
 ### live.json
 
@@ -178,7 +193,7 @@ The plan gets a gradient within a single hue. Only lightness and saturation chan
 
 Model and effort share one colour: Haiku green, Sonnet blue, Opus teal, Fable magenta, and the effort level decides how much of that family the text runs through. From `xhigh` on, bold joins in, because colour alone no longer separates the top levels. On a light terminal theme every tone moves to a darker one of the same hue.
 
-`python3 statusline.py --demo` shows every layout with sample values, `--colors` every colour family.
+`python3 ~/.claude/claude-statusline/run.py statusline --demo` (from a clone: `python3 statusline.py --demo`) shows every layout with sample values, `--colors` every colour family.
 
 ## Settings
 
@@ -200,8 +215,8 @@ Model and effort share one colour: Haiku green, Sonnet blue, Opus teal, Fable ma
 | `desktop.limits`, `desktop.project`, `desktop.today` | `true` | What the line in the desktop app shows (see above) |
 | `desktop.context` | `false` | The context there too |
 | `cache_seconds` | `300` | How often the account lookup refreshes |
-| `live_lookup` | `true` | Turn off to make no network request at all |
-| `keep_going` | `false` | Keep the computer awake while sessions work, and go on after a limit resets (see above) |
+| `live_lookup` | `true` | Look up limits and plan with your login; off, only `keep_warm` and `share_ssh` use the network, if you turned them on |
+| `keep_going` | `false` | Keep the computer awake while sessions work, and continue after a limit resets (see above) |
 | `keep_warm`, `keep_warm_hours` | `false`, `4` | Keep the prompt cache through a pause of so many hours (see above) |
 | `xhigh_as_ultracode` | `false` | Label `xhigh` as `ultracode` (cannot be measured, see below) |
 | `project_roots` | `[]` | Folders whose subfolders are projects even without git |
@@ -214,13 +229,13 @@ Every single-value key can be overridden per terminal with an environment variab
 
 Weekly limit, five-hour window, context, model, effort and session cost come from Claude Code itself, through the status line input.
 
-The model-specific weekly limit is not in there. It comes from an undocumented endpoint on `api.anthropic.com`, called with your existing Claude Code login. So does the plan name, because the one stored at login goes stale after a plan change. Both requests run in a detached background process at most every `cache_seconds` (the plan at most hourly); the line never waits for the network. If the server says it gets too many requests, the lookups pause for as long as it asks, and longer each time it repeats. If they fail, exactly these values are missing and everything else stays. Limits and plan are kept per login: after `/login` with another account, the plan is right at once and the limits of the account before are no longer shown. With `"live_lookup": false` nothing goes over the network.
+The model-specific weekly limit is not in there. It comes from an undocumented endpoint on `api.anthropic.com`, called with your existing Claude Code login. So does the plan name, because the one stored at login goes stale after a plan change. Both requests run in a detached background process at most every `cache_seconds` (the plan at most hourly); the line never waits for the network. If the server says it gets too many requests, the lookups pause for as long as it asks, and longer each time it repeats. If they fail, exactly these values are missing and everything else stays. Limits and plan are kept per login: after `/login` with another account, the plan is right at once and the limits of the account before are no longer shown. With `"live_lookup": false` none of these requests is made. Keeping the cache warm and `share_ssh` are separate settings, both off by default.
 
 Ultracode cannot be detected from outside: it reports itself as `xhigh`. Labelling it anyway would be a claim, not a measurement, which is why it is a setting.
 
 ## Troubleshooting
 
-`python3 statusline.py --diagnose` goes through every source and says which one answers. The token is never printed.
+`python3 ~/.claude/claude-statusline/run.py statusline --diagnose` (from a clone: `python3 statusline.py --diagnose`) goes through every source and says which one answers. The token is never printed.
 
 On macOS Claude Code keeps its login in the keychain; the first lookup may ask whether Python may read it. Without access only the model week and the server plan are missing.
 

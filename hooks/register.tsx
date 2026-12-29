@@ -17,25 +17,31 @@ const EVERY = 60_000
 // open sessions share one reading.
 const CARD_AFTER = 180
 
-const view = atom({ plugin: 'worth', key: 'view' } as const, null, { shape: 'view-5' })
+const view = atom({ plugin: 'worth', key: 'view' } as const, null, { shape: 'view-6' })
 // When the cache was last kept warm, as a time of day.
 const warmed = atom({ plugin: 'worth', key: 'warmed' } as const, '', { shape: 'warmed-1' })
 
 // The colours of the status line: nothing special stays plain, ochre from 50,
-// terracotta from 80 percent. Both hold on light and dark ground.
+// terracotta from 80 percent. Both read equally well on light and dark ground.
 const LEVEL: Record<Gauge['level'], string> = {
   ok: 'inactive',
-  warn: '#b08040',
-  crit: '#b85c4a',
+  warn: '#a5763a',
+  crit: '#bf6653',
 }
 
+// The person's own prompts, not those of tasks, schedules and other sessions.
+const BY_HAND: string[] = ['composer', 'bridge', 'sdk']
 const PARTS: Part[] = ['limits', 'project', 'today', 'context']
 // A longer project name is cut in the line; the pane has all of it.
 const NAME = 24
 
+const NO_ANSWER = 'Claude Worth does not answer. Is Python 3.9 or newer installed?'
+
 let isAsking = false
 let isWarming = false
 let isWorking = false
+let hasFailed = false
+let openedAt = 0
 let pause = begun(0, '')
 let queue: Promise<unknown> = Promise.resolve()
 
@@ -65,11 +71,12 @@ async function askNow(
   // The app measures the context against the window it compacts at, which only
   // the breakdown knows. It is estimated here, without a request, if shown.
   const hasContext = more.ask === 'show' || (before?.show.context ?? true)
-  const [session, cwd, root, info, usage, agents] = await Promise.all([
+  const [session, cwd, root, info, model, usage, agents] = await Promise.all([
     $.session.id(),
     $.session.cwd(),
     $.session.root(),
     $.session.info(),
+    $.session.model(),
     $.session.usage(hasContext ? { breakdown: 'summary' } : undefined),
     $.agent.list(),
   ])
@@ -79,6 +86,9 @@ async function askNow(
     cwd,
     project_dir: root,
     transcript: info.transcriptPath,
+    model,
+    since: openedAt / 1000,
+    working: isWorking,
     cost: usage.cost?.usd,
     context: usage.context?.breakdown?.percentage ?? usage.context?.percent,
     rate_limits: usage.rateLimits,
@@ -86,15 +96,35 @@ async function askNow(
     usage: isStale ? await card($) : null,
     ...more,
   })
+  hasFailed = !answer
   if (answer) {
     const { say, go_on, ...drawn } = answer
     // Written only when something moved, so nothing flickers.
     if (JSON.stringify(drawn) !== JSON.stringify(before)) {
       await update($, view, () => drawn)
     }
+    if (go_on) {
+      void goOn($, go_on)
+    }
   }
 
   return answer
+}
+
+/** Hands the prompt in; if it does not get in, its time comes once more. */
+async function goOn($: EngineInterface, text: string): Promise<void> {
+  if (isWorking) {
+    return // it goes on already; the prompt would only wait for its end
+  }
+  try {
+    const { drop } = await $.prompt.submit({ text })
+    if (drop === undefined) {
+      return
+    }
+  } catch {
+    // Asked again below.
+  }
+  await ask($, { ask: 'refused' }).catch(() => {})
 }
 
 async function tick($: EngineInterface): Promise<void> {
@@ -105,11 +135,7 @@ async function tick($: EngineInterface): Promise<void> {
   try {
     const wake = (await read($, view))?.wake
     const isTime = wake && (await $.clock.now()) >= wake.at
-    const answer = await ask($, isTime ? { ask: 'take' } : {})
-    // A session at work goes on already; the prompt would only wait for its end.
-    if (answer?.go_on && !isWorking) {
-      void $.prompt.submit({ text: answer.go_on }).catch(() => {})
-    }
+    await ask($, isTime ? { ask: 'take' } : {})
   } catch {
     // The next minute tries again.
   } finally {
@@ -124,7 +150,7 @@ async function warm($: EngineInterface): Promise<void> {
   }
   isWarming = true
   try {
-    const fullest = Math.max(0, ...now.gauges.map(one => one.percent))
+    const fullest = Math.max(0, ...now.gauges.filter(one => one.applies).map(one => one.percent))
     if (await keepWarm($, pause, now.keep_warm, fullest)) {
       const at = new Date(await $.clock.now())
       const two = (n: number) => String(n).padStart(2, '0')
@@ -138,11 +164,17 @@ async function warm($: EngineInterface): Promise<void> {
 }
 
 /** No limit holds the session any more: it works again, or it is done. */
-async function settle($: EngineInterface): Promise<void> {
-  const now = await read($, view)
-  if (now?.offer || now?.wake?.isLimit) {
-    await ask($, { ask: 'settle' })
-  }
+function settle($: EngineInterface): Promise<unknown> {
+  // Looked at in its turn: a stop just before may still be on its way.
+  const mine = queue.then(async () => {
+    const now = await read($, view)
+    if (now?.offer || now?.resumed || now?.wake?.isLimit) {
+      await askNow($, { ask: 'settle' })
+    }
+  })
+  queue = mine.catch(() => {})
+
+  return mine
 }
 
 async function beginPause($: EngineInterface): Promise<void> {
@@ -155,10 +187,11 @@ export const register: Register = on => {
     const started = await next(e)
     await $.command.register({
       name: 'worth',
-      description: 'Limits, today’s cost per project, and going on at a set time',
+      description: 'Limits, what today’s work is worth, and continuing after a limit',
       argumentHint: '[wake 3 min | wake 07:05 | wake reset | wake off | continue on|off | warm on|off | show project on|off]',
       immediate: true,
     })
+    openedAt = await $.clock.now()
     await beginPause($)
     $.clock.every(EVERY, async () => {
       await tick($)
@@ -202,10 +235,11 @@ export const register: Register = on => {
   })
 
   on('classic.StopFailure', async ($, e, next) => {
+    // A helper that is stopped does not stop the session.
+    const isStop = e.error === 'rate_limit' && e.agent_id === undefined
+    const noted = isStop && ask($, { ask: 'limit' }).catch(() => null)
     const result = await next(e)
-    if (e.error === 'rate_limit') {
-      await ask($, { ask: 'limit' })
-    }
+    await noted
 
     return result
   })
@@ -213,7 +247,7 @@ export const register: Register = on => {
   on('prompt.submit', async ($, e, next) => {
     // Whoever goes on by hand needs no reminder of the limit any more. Should
     // it stop the session again, that is a new stop.
-    if (e.origin.kind !== 'plugin') {
+    if (BY_HAND.includes(e.origin.kind)) {
       void settle($).catch(() => {})
     }
 
@@ -226,7 +260,7 @@ export const register: Register = on => {
     if (does) {
       const answer = await ask($, { ask: does, args: rest.join(' ') })
 
-      return { text: answer?.say ?? 'Claude Worth: no Python 3.9+ found.' }
+      return { text: answer ? (answer.say ?? '') : NO_ANSWER }
     }
     void tick($)
     await $.ui.open({ id: PANE, title: 'Claude Worth' })
@@ -240,12 +274,12 @@ export const register: Register = on => {
       return next(e)
     }
     const { Box, Button, Text } = $.ui.resolve(e)
-    const { words } = now
-    const goOn = now.offer && (
+    const { offer, words } = now
+    const goOn = offer && (
       <Button
         key="go-on"
-        label={words.offer ?? 'Go on after the reset'}
-        onPress={() => ask($, { ask: 'wake', args: 'reset' })}
+        label={offer.button}
+        onPress={() => ask($, { ask: 'wake', args: offer.isFree ? 'now' : 'reset' })}
       />
     )
     const cancel = now.wake && (
@@ -257,18 +291,21 @@ export const register: Register = on => {
       />
     )
     if (e.surface === 'terminal') {
-      // The status line has the numbers; only what waits for a reset is said here.
-      if (!goOn && !cancel) {
+      // The status line has the numbers; only what waits for a reset is said
+      // here, and not where Claude Code itself says that it will go on.
+      if (!cancel && (!goOn || offer?.isWaiting)) {
         return next(e)
       }
 
       return (
-        <Box gap="md">
-          <Text {...(goOn ? { color: LEVEL.crit } : { color: 'merged' })}>
-            {goOn ? words.stopped : now.wake?.text}
+        <Box gap="md" flexWrap="wrap">
+          <Text color={offer && !offer.isFree ? LEVEL.crit : 'merged'}>
+            {offer?.text ?? now.wake?.text}
           </Text>
           {goOn || cancel}
-          {goOn && e.props.bodyColumns >= 76 && <Text dimColor>/worth wake reset</Text>}
+          <Text dimColor>
+            /worth wake {cancel ? 'off' : offer?.isFree ? 'now' : 'reset'}
+          </Text>
         </Box>
       )
     }
@@ -278,33 +315,40 @@ export const register: Register = on => {
     const gauges = now.show.limits ? now.gauges : []
     const resets = new Set(gauges.map(one => one.reset).filter(Boolean))
     const fullest = [...gauges].sort((a, b) => b.percent - a.percent)[0]
-    // One reset time is enough: the common one, or that of the fullest window.
-    const reset = (resets.size === 1 ? [...resets][0] : fullest?.reset) ?? ''
+    // One reset time is enough: the common one at the end, else that of the
+    // fullest window right behind it.
+    const isCommon = resets.size === 1
+    const reset = (isCommon ? [...resets][0] : fullest?.reset) ?? ''
+    const resetAfter = isCommon ? gauges.at(-1) : fullest
     const details = words.details ?? 'Details'
     const name = now.project?.name ?? ''
     const short = name.length > NAME ? `${name.slice(0, NAME - 1)}…` : name
     const project = now.show.project && now.project ? `${short} ${now.project.usd}` : ''
-    const today = now.show.today && now.today ? `${now.today.total} ${now.today.label}` : ''
+    const today = now.show.today && now.today ? `${now.today.label} ${now.today.total}` : ''
+    const worth = project || today ? (words.worth ?? '') : ''
+    const unit = words.unit ?? '%'
     const context = now.show.context ? now.context : null
 
     // Plan, limits and the buttons always stand. The rest comes in this order
     // for as long as there is room; a gap is two columns wide.
     const wide = (text: string) => (text ? text.length + 2 : 0)
     let room = e.props.bodyColumns - wide(now.plan ?? '') - wide(details)
-    room -= goOn ? wide(words.offer ?? '') + 2 : 0
+    room -= offer ? wide(offer.text) + wide(offer.button) + 2 : 0
     room -= cancel ? wide(words.cancel ?? '') + 2 + wide(now.wake?.text ?? '') : 0
-    room -= gauges.reduce((sum, one) => sum + wide(`${one.label} ${one.percent} %`), 0)
+    room -= gauges.reduce((sum, one) => sum + wide(`${one.label} ${one.percent}${unit}`), 0)
     const fits = (columns: number) => {
       const isIn = columns > 0 && columns <= room
       room -= isIn ? columns : 0
 
       return isIn
     }
-    const hasProject = fits(wide(project))
-    const hasToday = fits(wide(today))
-    const hasContext = fits(context ? wide(`${context.label} ${context.percent} %`) : 0)
+    // Near a limit, when it ends matters more than what the work is worth.
+    const isUrgent = fullest?.level === 'crit' && fits(wide(reset))
+    const hasProject = fits(project ? wide(worth) + wide(project) : 0)
+    const hasToday = fits(today ? (hasProject ? 0 : wide(worth)) + wide(today) : 0)
+    const hasContext = fits(context ? wide(`${context.label} ${context.percent}${unit}`) : 0)
     const hasBars = fits(gauges.length * 7)
-    const hasReset = fits(wide(reset))
+    const hasReset = isUrgent || fits(wide(reset))
     const percent = (one: { label: string; percent: number; level: Gauge['level'] }) => (
       <Box gap="xs" alignItems="center">
         <Text size="footnote" dimColor>
@@ -316,8 +360,14 @@ export const register: Register = on => {
           </Box>
         )}
         <Text size="footnote" tabular {...(one.level === 'ok' ? {} : { color: LEVEL[one.level] })}>
-          {one.percent} %
+          {one.percent}
+          {unit}
         </Text>
+        {hasReset && one === resetAfter && (
+          <Text size="footnote" dimColor>
+            {reset}
+          </Text>
+        )}
       </Box>
     )
 
@@ -329,12 +379,12 @@ export const register: Register = on => {
           </Text>
         )}
         {gauges.map(percent)}
-        {hasReset && (
+        {hasContext && context && percent(context)}
+        {(hasProject || hasToday) && (
           <Text size="footnote" dimColor>
-            {reset}
+            {worth}
           </Text>
         )}
-        {hasContext && context && percent(context)}
         {hasProject && (
           <Text size="footnote" tabular>
             {project}
@@ -346,13 +396,13 @@ export const register: Register = on => {
           </Text>
         )}
         <Box flexGrow={1} />
-        {cancel && (
-          <Text size="footnote" color="merged">
-            {now.wake?.text}
+        {(offer ?? now.wake) && (
+          <Text size="footnote" color={offer && !offer.isFree ? LEVEL.crit : 'merged'}>
+            {offer?.text ?? now.wake?.text}
           </Text>
         )}
-        {cancel}
         {goOn}
+        {cancel}
         <Button
           key="details"
           plain
@@ -369,9 +419,10 @@ export const register: Register = on => {
     const now: View | null = await read($, view)
     const last = await read($, warmed)
     if (!now) {
-      return <Text dimColor>…</Text>
+      return <Text dimColor>{hasFailed ? NO_ANSWER : '…'}</Text>
     }
-    const { words } = now
+    const { offer, words } = now
+    const unit = words.unit ?? '%'
     const isTerminal = e.surface === 'terminal'
     const track = isTerminal ? 'userMessageBackground' : 'promptBorder'
     const thick = isTerminal ? 1 : 0.3
@@ -398,6 +449,36 @@ export const register: Register = on => {
 
     return (
       <Box flexDirection="column" gap="lg" padding="sm">
+        {offer && (
+          <Box flexDirection="column" gap="sm">
+            <Text weight="semibold" color={offer.isFree ? 'merged' : LEVEL.crit}>
+              {offer.text}
+            </Text>
+            <Box>
+              <Button
+                key="go-on"
+                variant="primary"
+                label={offer.button}
+                onPress={() => ask($, { ask: 'wake', args: offer.isFree ? 'now' : 'reset' })}
+              />
+            </Box>
+          </Box>
+        )}
+        {now.wake && (
+          <Box flexDirection="column" gap="xs">
+            <Box justifyContent="space-between" alignItems="center" gap="md">
+              <Text weight="semibold" color="merged">
+                {now.wake.text}
+              </Text>
+              <Button
+                key="cancel"
+                label={words.cancel ?? 'Cancel'}
+                onPress={() => ask($, { ask: 'wake', args: 'off' })}
+              />
+            </Box>
+            <Text dimColor>{words.keep_open}</Text>
+          </Box>
+        )}
         <Box flexDirection="column" gap="sm">
           <Box justifyContent="space-between">
             <Text weight="semibold">{words.limits}</Text>
@@ -411,9 +492,10 @@ export const register: Register = on => {
           {now.gauges.map(one => (
             <Box flexDirection="column" gap="xs">
               <Box justifyContent="space-between">
-                <Text>{one.label}</Text>
+                <Text>{one.title}</Text>
                 <Text tabular {...(one.level === 'ok' ? {} : { color: LEVEL[one.level] })}>
-                  {one.percent} %
+                  {one.percent}
+                  {unit}
                 </Text>
               </Box>
               {bar(one.percent, LEVEL[one.level], one.pace)}
@@ -439,6 +521,11 @@ export const register: Register = on => {
               </Text>
             )}
           </Box>
+          {now.today && words.no_bill && (
+            <Text size="footnote" dimColor>
+              {words.no_bill}
+            </Text>
+          )}
           {!now.today && <Text dimColor>{words.no_today}</Text>}
           {now.today?.projects.map(one => (
             <Box flexDirection="column" gap="xs">
@@ -470,30 +557,7 @@ export const register: Register = on => {
               onPress={() => ask($, { ask: 'keep_going', args: now.keep_going ? 'off' : 'on' })}
             />
           </Box>
-          <Text size="footnote" dimColor>
-            {now.keep_going ? words.going_on : words.going_off}
-          </Text>
-          {now.offer && (
-            <Box justifyContent="space-between" alignItems="center">
-              <Text color={LEVEL.crit}>{words.stopped}</Text>
-              <Button
-                key="go-on"
-                variant="primary"
-                label={words.offer ?? 'Go on after the reset'}
-                onPress={() => ask($, { ask: 'wake', args: 'reset' })}
-              />
-            </Box>
-          )}
-          {now.wake && (
-            <Box justifyContent="space-between" alignItems="center">
-              <Text color="merged">{now.wake.text}</Text>
-              <Button
-                key="cancel"
-                label={words.cancel ?? 'Cancel'}
-                onPress={() => ask($, { ask: 'wake', args: 'off' })}
-              />
-            </Box>
-          )}
+          <Text dimColor>{now.keep_going ? words.going_on : words.going_off}</Text>
         </Box>
         <Box flexDirection="column" gap="sm">
           <Box justifyContent="space-between" alignItems="center">
@@ -504,7 +568,7 @@ export const register: Register = on => {
               onPress={() => ask($, { ask: 'keep_warm', args: now.keep_warm ? 'off' : 'on' })}
             />
           </Box>
-          <Text size="footnote" dimColor>
+          <Text dimColor>
             {now.keep_warm ? words.warm_on : words.warm_off}
             {now.keep_warm && last ? ` ${words.warmed} ${last}.` : ''}
           </Text>

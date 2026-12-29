@@ -6,6 +6,7 @@ credentials, settings.json and our own data all move with it.
 
 import os
 import stat
+import time
 from pathlib import Path
 
 DATA_DIR_NAME = "claude-statusline"
@@ -88,13 +89,19 @@ def write_atomic(path, text):
         os.chmod(str(tmp), stat.S_IMODE(os.stat(str(path)).st_mode))
     except OSError:
         pass
-    try:
-        os.replace(str(tmp), str(path))
-    except OSError:
-        # Windows refuses the rename while another process has the file
-        # open. Leave no temporary file behind; the next run tries again.
+    # Windows refuses the rename while another process has the file open, which
+    # is a matter of milliseconds.
+    for rest in (3, 2, 1, 0):
         try:
-            tmp.unlink()
-        except OSError:
-            pass
-        raise
+            os.replace(str(tmp), str(path))
+            return
+        except OSError as error:
+            if rest and isinstance(error, PermissionError) and os.name == "nt":
+                time.sleep(0.03)
+                continue
+            # Leave no temporary file behind; the next run tries again.
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            raise

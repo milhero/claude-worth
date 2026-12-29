@@ -9,7 +9,7 @@
     {
       "name": "worth",
       "source": "./",
-      "description": "What your Claude Code work is worth: cost per project and limits in the status line."
+      "description": "Cost per project against your real Claude subscription, and your limits always in view. Terminal and desktop app."
     }
   ]
 }

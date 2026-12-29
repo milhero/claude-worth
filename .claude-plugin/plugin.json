@@ -2,7 +2,7 @@
   "name": "worth",
   "displayName": "claude-worth",
   "version": "1.6.0",
-  "description": "What your Claude Code work is worth: cost per project against your subscription, and weekly, model and five-hour limits always visible, in the terminal and in the desktop app.",
+  "description": "Cost per project against your real Claude subscription, and your limits always in view. Terminal and desktop app.",
   "author": {
     "name": "milhero",
     "url": "https://github.com/milhero"

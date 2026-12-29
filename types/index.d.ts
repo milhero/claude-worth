@@ -1,9 +1,13 @@
 /** What `statusline.py --live` answers: finished words and numbers to draw. */
 export type Gauge = {
   id: string
+  /** Short for the line, in full for the pane. */
   label: string
+  title: string
   percent: number
   level: 'ok' | 'warn' | 'crit'
+  /** Whether it limits the model of this session. */
+  applies: boolean
   reset: string
   /** What even use of the window would have reached by now, in percent. */
   pace: number | null
@@ -27,8 +31,14 @@ export type View = {
   show: Record<Part, boolean>
   agents: string
   wake: { at: number; text: string; isLimit: boolean } | null
-  /** The limit stopped this session, and nobody has said yet that it is to go on. */
-  offer: boolean
+  /**
+   * The limit stopped this session, and nobody has said yet that it is to go on.
+   * isFree: the limit has reset meanwhile. isWaiting: Claude Code in a terminal
+   * goes on by itself after this reset.
+   */
+  offer: { text: string; button: string; isFree: boolean; isWaiting: boolean } | null
+  /** It works because its booked time came. */
+  resumed: boolean
   keep_going: boolean
   /** For how many hours of a pause the prompt cache is kept warm; 0 is off. */
   keep_warm: number
