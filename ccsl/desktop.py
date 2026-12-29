@@ -112,7 +112,7 @@ def ask(what, args, session, windows, lang, env=None):
         # Only a full window is a reason to wait. Other refusals are not ours.
         at = awake.after_reset(windows, spread=_spread(session))
         if at and config.load(env=env).get("keep_going"):
-            awake.book(session, at, i18n.t("dt_after_limit", lang), env)
+            awake.book(session, at, i18n.t("dt_after_limit", lang), env, limit=True)
         return {}
     if what != "wake":
         return {}
@@ -159,7 +159,12 @@ def drawing(state, windows, session, cfg, env=None):
             "level": draw.level(w["percent"], limits["warn"], limits["critical"]),
             "reset": i18n.t("dt_resets", lang, when=when) if when else ""})
     result = {"plan": state.get("plan"), "gauges": gauges,
-              "keep_going": bool(cfg.get("keep_going")), "today": None, "agents": "", "wake": None}
+              "keep_going": bool(cfg.get("keep_going")), "today": None, "agents": "", "wake": None,
+              "card_age": None}
+    age = cache.age(live.reading_path(env))
+    if age is not None and cache.belongs(live.reading_path(env), account.hosted(env)):
+        # In steps of a minute: the mod redraws whenever something changes.
+        result["card_age"] = int(age // 60) * 60
     today = state.get("today")
     if today:
         top = max([p["api_usd"] for p in today["projects"]] or [0])
@@ -175,7 +180,7 @@ def drawing(state, windows, session, cfg, env=None):
     booked = awake.booked(session, env) if session else None
     if booked:
         when = _when(booked["at"], lang)
-        result["wake"] = {"at": int(booked["at"] * 1000),
+        result["wake"] = {"at": int(booked["at"] * 1000), "isLimit": bool(booked.get("limit")),
                           "text": i18n.t("dt_wake", lang, when=when) if when else "…"}
     result["words"] = {name: i18n.t("dt_" + name, lang) for name in (
         "details", "title", "limits", "spent", "no_today", "no_limits", "going", "going_on",
