@@ -180,12 +180,23 @@ class Run:
         result["checks"] = findings
         return result
 
+    def spent_on(self, day):
+        """What one day's work is worth per project, for live.json."""
+        spent = {}
+        for record in self.records:
+            for (when, name), usd in attribution.bookings(record, self.ctx, self.prices).items():
+                if when == day:
+                    spent[name] = spent.get(name, 0.0) + usd
+        return {"day": day.isoformat(),
+                "projects": {name: round(usd, 4) for name, usd in spent.items()}}
+
     def write_summary(self, result):
         content = dict(result)
         recent = _recent_sessions(self.records, self.today)
         content["sessions"] = {k: v for k, v in (result.get("sessions") or {}).items()
                                if k in recent}
         content["currency"] = self.currency
+        content["today"] = self.spent_on(self.today)
         content["daily_rates_derived"] = daily_rates.derive(self.rates)
         content["generated"] = datetime.now(timezone.utc).astimezone().isoformat(
             timespec="seconds")
