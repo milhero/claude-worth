@@ -19,7 +19,7 @@ from . import cache, locks, paths, plan_history, sources
 
 # The archive may take a thirtieth of the time: a run of ten seconds comes
 # every quarter of an hour, one of ten minutes every five hours.
-COLLECT_SHARE = 30
+COLLECT_SHARE, COLLECT_SHARE_SOON = 30, 10
 COLLECT_MIN, COLLECT_MAX = 15 * 60, 6 * 3600
 # After an update old logs are read once more, in portions.
 COLLECT_REST = 2 * 60
@@ -131,30 +131,35 @@ def run_once(cache_path, token, fetch=None, timeout=10, fetch_profile=None,
     return 0
 
 
-def _collect_pause(stamp):
+def _collect_pause(stamp, soon=False):
     """Seconds between two runs, from how long the last one took."""
     try:
         parts = stamp.read_text(encoding="utf-8").split()
         if len(parts) > 2 and int(parts[2]):
             return COLLECT_REST
-        return min(COLLECT_MAX, max(COLLECT_MIN, float(parts[1]) * COLLECT_SHARE))
+        took = float(parts[1])
+        if soon:
+            return min(COLLECT_MAX, max(COLLECT_REST, took * COLLECT_SHARE_SOON))
+        return min(COLLECT_MAX, max(COLLECT_MIN, took * COLLECT_SHARE))
     except (OSError, ValueError, IndexError):
         return COLLECT_MIN
 
 
-def collect_due(env=None):
+def collect_due(env=None, soon=False):
+    """Whether the archive should be updated now. `soon` is for a project the
+    summary does not know yet: it should not have to wait for its turn."""
     stamp = paths.data_file("collect.stamp", env)
     a = cache.age(stamp)
-    return a is None or a > _collect_pause(stamp)
+    return a is None or a > _collect_pause(stamp, soon)
 
 
-def collect_if_due(cfg, env=None, collect=None):
+def collect_if_due(cfg, env=None, collect=None, soon=False):
     """Update the cost archive if the tracker is on and the last run is old.
 
     Runs in the background process with low priority. Any failure is
     swallowed: the archive simply catches up next time.
     """
-    if not cfg.get("cost_tracking") or not collect_due(env):
+    if not cfg.get("cost_tracking") or not collect_due(env, soon):
         return False
     stamp = paths.data_file("collect.stamp", env)
     try:
@@ -182,7 +187,7 @@ def collect_if_due(cfg, env=None, collect=None):
         return False
 
 
-def spawn(python=None, script=None, starter=None):
+def spawn(python=None, script=None, starter=None, soon=False):
     """Start the refresh detached. Never raises.
 
     `starter` can be injected in tests. Without it a test that only wants to
@@ -199,7 +204,7 @@ def spawn(python=None, script=None, starter=None):
             extra["start_new_session"] = True
         start = starter or subprocess.Popen
         start(
-            [str(python), str(script), "--refresh"],
+            [str(python), str(script), "--refresh"] + (["--soon"] if soon else []),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

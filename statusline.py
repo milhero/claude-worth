@@ -76,6 +76,7 @@ def build_status(data, cfg):
     except Exception:
         pass
 
+    soon = False
     if cfg.get("show", {}).get("project"):
         # The status line computes nothing itself, it reads what claude-costs
         # wrote and adds what this session spent since. Which project is being
@@ -93,6 +94,7 @@ def build_status(data, cfg):
                 # Without a valid summary the value stays empty: the session
                 # cost alone is no total.
                 status.project_usd = entry.get("usd")
+                soon = bool(entry.get("new") and status.cost_usd)
         except Exception:
             pass
 
@@ -133,8 +135,8 @@ def build_status(data, cfg):
             limit = cfg.get("cache_seconds", 300)
             due_lookup = (refresh.due(path, limit, who)
                           or refresh.plan_due(cache.plan_path(), who))
-        if due_lookup or (cfg.get("cost_tracking") and refresh.collect_due()):
-            refresh.spawn(sys.executable, Path(__file__).resolve())
+        if due_lookup or (cfg.get("cost_tracking") and refresh.collect_due(soon=soon)):
+            refresh.spawn(sys.executable, Path(__file__).resolve(), soon=soon)
     except Exception:
         pass
 
@@ -327,7 +329,7 @@ def main(argv):
             if refresh.due(path, limit, who) or refresh.plan_due(cache.plan_path(), who):
                 refresh.run_once(path, sources.read_token(), plan_path=cache.plan_path(),
                                  seconds=limit, account=who)
-        refresh.collect_if_due(cfg)
+        refresh.collect_if_due(cfg, soon="--soon" in argv)
         return 0
     if "--background" in argv:
         # A hook calls this where no status line runs, as in the desktop app:

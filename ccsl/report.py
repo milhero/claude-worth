@@ -5,7 +5,7 @@ data comes from, it only shapes it. Colours and width come from ccsl.draw,
 so report and status line share one handwriting.
 """
 
-from . import attribution, compare, draw, i18n
+from . import attribution, compare, draw, families as families_mod, i18n
 
 # From this share on a row rests mostly on estimates and gets marked. Whoever
 # reads the number should not have to guess.
@@ -33,6 +33,19 @@ i18n.add({
     "rep_total": ("Total", "Gesamt"),
     "rep_all": ("All projects", "Alle Projekte"),
     "rep_small": ("Smaller projects", "Kleinere Vorhaben"),
+    "rep_small_parts": ("smaller parts", "kleinere Teile"),
+    "fam_title": ("Projects shown under another one", "Projekte, die unter einem anderen stehen"),
+    "fam_none": ("Every project stands on its own.", "Jedes Projekt steht für sich."),
+    "fam_rule": ("by your rule", "nach deiner Regel"),
+    "fam_clone": ("a copy of the same repository", "eine Kopie desselben Repositorys"),
+    "fam_folder": ("the folder is named after it", "der Ordner heißt nach ihm"),
+    "fam_name": ("a common word in the name, and common sessions",
+                 "ein gemeinsames Wort im Namen und gemeinsame Sitzungen"),
+    "fam_beside": ("a plain folder used in between", "ein einfacher Ordner, zwischendurch benutzt"),
+    "fam_help": ('To change it, add "parent" to the rule of a project in {path}: a name puts it\n'
+                 'there, "" keeps it apart.',
+                 'Ändern: in {path} bei der Regel eines Projekts "parent" ergänzen.\n'
+                 'Ein Name stellt es darunter, "" lässt es für sich stehen.'),
     "rep_paid": ("Subscription in this period {paid}, of which {unused} unused "
                  "(days without work).",
                  "Abo im Zeitraum {paid}, davon {unused} ungenutzt (Tage ohne Arbeit)."),
@@ -144,7 +157,7 @@ def _round_money(v, lang):
     return i18n.money(v, "USD", lang, 0 if abs(v or 0) >= 1000 else 2)
 
 
-def merge_small(projects, total, lang):
+def merge_small(projects, total, lang, key="rep_small"):
     """Fold tiny items into one row. The total stays the same."""
     if not total:
         return list(projects)
@@ -153,12 +166,27 @@ def merge_small(projects, total, lang):
              and p.get("name") != attribution.UNASSIGNED]
     if len(small) < 2:
         return list(projects)
-    merged = {"name": i18n.t("rep_small", lang)}
+    merged = {"name": i18n.t(key, lang)}
     for field in SUM_FIELDS:
         merged[field] = round(sum(p.get(field) or 0 for p in small), 6)
     rest = [p for p in projects if p not in small]
     rest.append(merged)
     return sorted(rest, key=lambda p: -(p.get("api_usd") or 0))
+
+
+def with_parts(result, lang, small=True):
+    """[(row, is it a part)]: main projects with their sum, parts below."""
+    projects = [p for p in result.get("projects") or [] if p.get("api_usd")
+                or p.get("sub_share")]
+    total = result.get("api_usd_total") or 0
+    rows = families_mod.arrange(projects, result.get("families"), SUM_FIELDS)
+    lines = []
+    for row in merge_small(rows, total, lang) if small else rows:
+        lines.append((row, False))
+        parts = row.get("parts") or []
+        lines += [(p, True) for p in (merge_small(parts, row["api_usd"], lang, "rep_small_parts")
+                                      if small else parts)]
+    return lines
 
 
 def _compute(p, lang):
@@ -177,9 +205,7 @@ def _header(period, lang):
 
 def table(result, width=100, color=False, currency=None, lang="en"):
     """The main table: API value, subscription share and compute per project."""
-    projects = [p for p in result.get("projects") or [] if p.get("api_usd")
-                or p.get("sub_share")]
-    projects = merge_small(projects, result.get("api_usd_total") or 0, lang)
+    projects = with_parts(result, lang)
     period = result.get("period") or {}
     with_sub = bool(currency) and bool((result.get("subscription") or {}).get("paid"))
     lines = [_q(_header(period, lang), color), ""]
@@ -188,7 +214,7 @@ def table(result, width=100, color=False, currency=None, lang="en"):
         lines.append(_q(i18n.t("rep_nothing", lang), color))
         return "\n".join(lines)
 
-    names = [attribution.display_name(p["name"], lang) for p in projects]
+    names = [_row_name(p, part, lang) for p, part in projects]
     name_w = min(max([len(n) for n in names] + [13]), max(13, width - 47))
     cols = [("{:>14}", "rep_api"), ("{:>9}", "rep_share")]
     if with_sub:
@@ -200,10 +226,10 @@ def table(result, width=100, color=False, currency=None, lang="en"):
     lines.append(_q(pattern.format(i18n.t("rep_project", lang),
                                    *[i18n.t(k, lang) for _, k in cols]), color))
     lines.append(_q(rule, color))
-    for p, name in zip(projects, names):
+    for (p, part), name in zip(projects, names):
         total = p.get("api_usd") or 0
         if total and (p.get("estimated_usd") or 0) / total >= ESTIMATE_MARK:
-            name = "~ " + name
+            name = ("  ~ " if part else "~ ") + name.lstrip()
         if len(name) > name_w:
             name = name[:name_w - 1] + "…"
         row = [name, _money(p.get("api_usd"), "USD", lang),
@@ -211,7 +237,8 @@ def table(result, width=100, color=False, currency=None, lang="en"):
         if with_sub:
             row.append(_money(p.get("sub_share"), currency, lang))
         row.append(_compute(p, lang))
-        lines.append(pattern.format(*row))
+        # A part is contained in the row above it, so it steps back.
+        lines.append(_q(pattern.format(*row), color) if part else pattern.format(*row))
     lines.append(_q(rule, color))
     row = [i18n.t("rep_all" if result.get("only_project") else "rep_total", lang),
            _money(result.get("api_usd_total"), "USD", lang), i18n.percent(100, 1, lang)]
@@ -256,6 +283,28 @@ def table(result, width=100, color=False, currency=None, lang="en"):
     return "\n".join(lines)
 
 
+def _row_name(project, part, lang):
+    return ("  " if part else "") + attribution.display_name(project["name"], lang)
+
+
+def families(projects, links, color=False, lang="en", path="cost-rules.json"):
+    """Which projects stand under another one, and why."""
+    rows = [r for r in families_mod.arrange(projects, links, ("api_usd",)) if r["parts"]]
+    if not rows:
+        return _q(i18n.t("fam_none", lang), color)
+    width = max(len(p["name"]) for r in rows for p in r["parts"]) + 4
+    lines = [_q(i18n.t("fam_title", lang), color)]
+    for row in rows:
+        lines += ["", "{}  {}".format(row["name"], _money(row["api_usd"], "USD", lang))]
+        for part in row["parts"]:
+            lines.append("  {:<{}}{:>12}  {}".format(
+                part["name"], width, _money(part.get("api_usd"), "USD", lang),
+                _q(i18n.t("fam_" + links[part["name"]]["why"], lang), color)))
+    lines.append("")
+    lines += [_q(line, color) for line in i18n.t("fam_help", lang, path=path).split("\n")]
+    return "\n".join(lines)
+
+
 def _measure(result, lang):
     m = (result.get("backfill") or {}).get("measure") or "lines"
     key = "commits" if m == "commits" else "lines"
@@ -264,17 +313,18 @@ def _measure(result, lang):
 
 def by_source(result, color=False, lang="en"):
     """Per project: what is measured and what is estimated."""
+    rows = with_parts(result, lang, small=False)
     projects = result.get("projects") or []
-    if not projects:
+    if not rows:
         return _q(i18n.t("src_none", lang), color)
-    names = [attribution.display_name(p["name"], lang) for p in projects]
+    names = [_row_name(p, part, lang) for p, part in rows]
     name_w = max([len(n) for n in names] + [12])
     pattern = "{:<" + str(name_w) + "}{:>15}{:>15}{:>8}"
     lines = [_q(i18n.t("src_title", lang), color), "",
              _q(pattern.format(i18n.t("rep_project", lang), i18n.t("src_measured", lang),
                                i18n.t("src_estimated", lang), "~"), color),
              _q("─" * (name_w + 38), color)]
-    for p, name in zip(projects, names):
+    for (p, _), name in zip(rows, names):
         total = p.get("api_usd") or 0
         est = p.get("estimated_usd") or 0
         lines.append(pattern.format(name, _money(p.get("measured_usd"), "USD", lang),

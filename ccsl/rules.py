@@ -241,6 +241,7 @@ class Context:
         self.known_roots = dict(known_roots or {})
         # What timeline.py found out about a place, for this run.
         self.memo = {}
+        self.decided = {}
 
     def git_root(self, path):
         p = normalize(path)

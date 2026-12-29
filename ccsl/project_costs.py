@@ -73,11 +73,16 @@ def running(name, session, counter):
     when a session is resumed, while the summary knows all of it; so only its
     growth is used. A new summary contains what was added until then, and
     whatever it does not contain yet stays added.
+
+    "new" says that the summary does not know the project yet.
     """
     data = _summary()
     entry = for_project(name, session=session, data=data)
     if not entry or entry.get("stale"):
         return entry
+    known = {p.get("name"): p.get("api_usd") or 0.0 for p in data.get("projects") or []
+             if isinstance(p, dict)}
+    links = data.get("families") if isinstance(data.get("families"), dict) else {}
     counter = counter if isinstance(counter, (int, float)) and counter > 0 else 0.0
     shares = (data.get("sessions") or {}).get(session)
     contained = sum(v for v in shares.values() if isinstance(v, (int, float))) \
@@ -101,5 +106,10 @@ def running(name, session, counter):
     if session and now != seen:
         state["cost"] = now
         session_project.write_state(session, state)
-    entry["usd"] = (entry.get("api_usd") or 0.0) + added.get(name, 0.0)
+
+    # A part is shown as its main project, with the sum of the whole family.
+    head = (links.get(name) or {}).get("parent") or name
+    family = {head, name} | {c for c, link in links.items() if link.get("parent") == head}
+    entry.update({"name": head, "new": name not in known,
+                  "usd": sum(known.get(n, 0.0) + added.get(n, 0.0) for n in family)})
     return entry

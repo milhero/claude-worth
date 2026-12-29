@@ -17,7 +17,7 @@ import sys
 from datetime import date, datetime, timedelta, timezone
 
 from . import (archive, attribution, backfill, checks, config, daily_rates, discover,
-               draw, i18n, invoices as inv, other_machines, paths, project_costs, refresh, report,
+               draw, families, i18n, invoices as inv, other_machines, paths, project_costs, refresh, report,
                rules as rules_mod, sources)
 
 # The summary keeps each session's share for this long. The status line only
@@ -110,6 +110,9 @@ def parser(lang):
     add("--compare", action="store_true",
         help="Wie lange dieselbe Arbeit mit anderen Stufen gedauert hätte" if de else
         "how long the same work would have taken on other plans")
+    add("--families", action="store_true",
+        help="Welche Projekte unter einem anderen stehen, und warum" if de else
+        "which projects are shown under another one, and why")
     add("--check", action="store_true", help="Selbstprüfung" if de else "self-check")
     add("--history", action="store_true",
         help="Die Summen Tag für Tag" if de else "the totals day by day")
@@ -152,6 +155,8 @@ class Run:
         self.prices = archive.derive_prices(self.records)
         self.rates = daily_rates.measured(self.records, self.invoices, self.prices)
         self.start = backfill.archive_start(self.records)
+        self.links = families.find(self.records, self.ctx, self.prices, self.user_rules,
+                                   families.load(env=env))
 
     def summary(self, start=None, end=None, measured_only=False, refreeze=False, lang="en"):
         backfill_days, meta = {}, None
@@ -162,6 +167,7 @@ class Run:
         result = attribution.evaluate(self.records, self.ctx, self.invoices, start=start,
                                       end=end, backfill_days=backfill_days, rates=self.rates,
                                       pricing=self.pricing, prices=self.prices)
+        result["families"] = self.links
         result["daily_rates"] = self.rates
         result["backfill"] = meta
         if start:
@@ -183,6 +189,7 @@ class Run:
         content["daily_rates_derived"] = daily_rates.derive(self.rates)
         content["generated"] = datetime.now(timezone.utc).astimezone().isoformat(
             timespec="seconds")
+        families.save(self.links, env=self.env)
         target = project_costs.summary_path(self.env)
         paths.write_atomic(target, json.dumps(content, indent=2, ensure_ascii=False,
                                               default=str) + "\n")
@@ -283,7 +290,9 @@ def main(argv=None, env=None):
 
     if args.project:
         wanted = args.project.lower()
-        chosen = [p for p in result["projects"] if wanted in p["name"].lower()]
+        # A main project brings its parts along.
+        chosen = [p for p in result["projects"] if wanted in p["name"].lower()
+                  or wanted in (run.links.get(p["name"]) or {}).get("parent", "").lower()]
         if not chosen:
             print(i18n.t("cli_no_project", lang, name=args.project,
                          names=", ".join(p["name"] for p in result["projects"])),
@@ -314,6 +323,10 @@ def main(argv=None, env=None):
     if args.check:
         print(report.checks(result.get("checks"), color, lang))
         return 1 if failing else 0
+    if args.families:
+        print(report.families(result["projects"], run.links, color, lang,
+                              rules_mod.default_path(env)))
+        return 0
     if args.formula:
         print(report.formula(result, run.invoices, color, run.currency, lang))
         return 0

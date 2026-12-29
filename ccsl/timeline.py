@@ -312,6 +312,15 @@ def follow(records, ctx, state=None):
 
 def projects(record, ctx):
     """The project of every segment, None where the session shows none."""
+    # Booking and families both ask. The record is kept along with the answer,
+    # so its id stays its own.
+    known = ctx.decided.get(id(record))
+    if known is None:
+        known = ctx.decided[id(record)] = (record, _projects(record, ctx))
+    return known[1]
+
+
+def _projects(record, ctx):
     segments, places = record.get("segments") or [], record.get("places") or []
     for rank in ("project", "secondary"):
         evidence = [gains(s, places, ctx, rank) for s in segments]
@@ -341,7 +350,7 @@ def raw_cost(segment, prices):
                for model, values in (segment.get("tokens") or {}).items())
 
 
-def _spread(record, prices):
+def costs(record, prices):
     """The session's dollars per segment, or None without a usable timeline."""
     from . import archive
     total = archive.value(record)
@@ -357,11 +366,11 @@ def _spread(record, prices):
 
 def per_day(record, prices):
     """{day: dollars} of a session, or None without a usable timeline."""
-    costs = _spread(record, prices or {})
-    if costs is None:
+    spread = costs(record, prices or {})
+    if spread is None:
         return None
     days = {}
-    for segment, usd in zip(record["segments"], costs):
+    for segment, usd in zip(record["segments"], spread):
         day = local_day(segment["t"])
         days[day] = days.get(day, 0.0) + usd
     return days
@@ -373,11 +382,11 @@ def book(record, ctx, prices):
     The dollars are Claude Code's own total, spread by what each answer cost.
     """
     from .attribution import UNASSIGNED
-    costs = _spread(record, prices or {})
-    if costs is None:
+    spread = costs(record, prices or {})
+    if spread is None:
         return None
     booked = {}
-    for segment, name, usd in zip(record["segments"], projects(record, ctx), costs):
+    for segment, name, usd in zip(record["segments"], projects(record, ctx), spread):
         key = (local_day(segment["t"]), name or UNASSIGNED)
         booked[key] = booked.get(key, 0.0) + usd
     return booked
