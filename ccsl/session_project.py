@@ -133,6 +133,8 @@ def follow(transcript, ctx, state):
 def determine(session, current_dir, project_dir, ctx, transcript=None):
     """The project of this session, in four steps.
 
+    A rule for whole sessions started in this folder comes before all of them.
+
     1. What the transcript shows was worked on.
     2. The current directory, if it is a project.
     3. The directory the session started in.
@@ -144,7 +146,7 @@ def determine(session, current_dir, project_dir, ctx, transcript=None):
     except Exception:
         changed = False
 
-    name = (state.get("follow") or {}).get("name")
+    name = ctx.session_project(project_dir) or (state.get("follow") or {}).get("name")
     for directory in (current_dir, project_dir):
         if name or not directory:
             continue
