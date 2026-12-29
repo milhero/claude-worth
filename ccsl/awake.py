@@ -60,9 +60,10 @@ def _load(path):
         return None
 
 
-def book(session, at, text, env=None):
+def book(session, at, text, env=None, limit=False):
+    """limit: booked because of a full window, not by the person."""
     paths.write_atomic(_booking(session, env), json.dumps(
-        {"session": session, "at": at, "text": text}, ensure_ascii=False))
+        {"session": session, "at": at, "text": text, "limit": limit}, ensure_ascii=False))
 
 
 def booked(session, env=None):

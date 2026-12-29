@@ -18,5 +18,6 @@
     "cost-tracking",
     "subscription"
   ],
-  "icon": ".claude-plugin/icon.png"
+  "icon": ".claude-plugin/icon.png",
+  "types": "./types/index.d.ts"
 }
