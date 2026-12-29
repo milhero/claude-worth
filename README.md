@@ -74,11 +74,12 @@ Subscription in this period €270.00, of which €38.00 unused (days without wo
 How it measures:
 
 - Claude Code deletes its logs after 30 days by default. The tracker condenses them into an archive (one line per session) in the background, every quarter of an hour or less often when it takes long, so nothing is lost and no system timer is needed. The status line starts that update in the terminal, the hook in the desktop app, where no status line runs.
-- Costs come from Claude Code's own cost lines, counted once per process. A process that was killed never wrote its line; what it did is still in the log, so that part is computed from its tokens, at the prices measured in your other sessions.
+- Costs come from Claude Code's own cost lines, counted once per process. A process that was killed never wrote its line; what it did is still in the log, so that part is computed from its tokens, at the prices measured in your other sessions. Cache reads and writes, fast mode and long prompts count with the ratios Anthropic publishes, so each cost line gives exactly the list price.
+- A branched session, or a new one after a full context, starts with a copy of the conversation before it. The copied answers count only where they were given.
 - Every answer is booked on its own: on the day it was given, at what its tokens cost, to the project it worked on. A session that runs for days or touches three projects is split where the work changed, and the parts add up to exactly what Claude Code counted.
 - Which project an answer belongs to is decided over the whole session. Edited files weigh most, files read less, paths in commands least, and changing the project takes evidence. So a glance into another repository changes nothing, while real work there counts from its first answer. Worktrees count towards their main repository. Rules can split a monorepo or merge repositories, also afterwards: the archive keeps places, not verdicts. With `"sessions": true` in a rule, everything a session started in that folder does counts for the project, for work steered from one place; a prefix like `*/lab` matches a folder of that name anywhere.
 - Test benches, clones and side folders are shown under their main project, which carries the sum. claude-worth recognises them by a clone's origin, by the folder name, by a common word together with common sessions, or, for a plain folder, by the work around it. `claude-costs --families` lists them with the reason. `"parent": "aurora"` in a rule puts a project under another one, `"parent": ""` keeps it apart.
-- The subscription fee is spread day by day from your real invoices. Days without work stay visible as unused.
+- The subscription fee is spread day by day from your real invoices. Days without work stay visible as unused. An invoice that pays for a year ahead gets `"months": 12`.
 - Days after your newest invoice have no invoice yet. If `invoices.json` has plan prices (`"prices": {"Max 5x": 90, "Max 20x": 180}`, per month before tax, plus `"vat_percent": 19`), those days cost the price of the plan that was in force. A real invoice always wins; the report says how much of the fee comes from prices.
 - The time before the archive can be estimated from your own commits in the git history. The estimate is frozen once, so later measurements do not rewrite the past.
 - A self-check verifies that the numbers add up and warns if Claude Code's log format changes.
@@ -154,9 +155,9 @@ Claude Code has something of its own for this. In the terminal it [continues by 
 Claude Code keeps a conversation in the prompt cache for an hour on a subscription, five minutes with an API key. After a longer pause, the next message pays for reading all of it again. With `"keep_warm": true`, the switch in the pane or `/worth warm on`, a tiny side request reads the cache once more shortly before it runs out.
 
 - Nothing of it appears in the conversation, and Claude does not see it either.
-- It costs about a tenth of the input price of the conversation, once an hour; writing it again costs twice the input price. It uses your limits like any other request.
+- It costs between a fortieth and a tenth of the input price of the conversation, depending on the model, once an hour; writing it again costs twice the input price. It uses your limits like any other request.
 - It cannot tell a finished conversation from a paused one, so it also keeps finished ones that are still open.
-- It ends after `keep_warm_hours` (4) without work in the session, near a limit (90 percent), and once upkeep has cost half of what writing again would. Conversations under 50,000 tokens are left alone.
+- It ends after `keep_warm_hours` (4) without work in the session, near a limit (90 percent), and before upkeep has cost more than half of what writing again would. Conversations under 50,000 tokens are left alone.
 - The computer has to be on. It is not kept awake for this.
 
 ### How it stays awake

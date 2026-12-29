@@ -6,9 +6,10 @@ const MINUTE = 60_000
 const LIFE = { '1h': 60 * MINUTE, '5m': 5 * MINUTE }
 // How long before the end the request goes out. It is looked at once a minute.
 const AHEAD = { '1h': 8 * MINUTE, '5m': 1.5 * MINUTE }
-// Reading costs a tenth of the input price, writing again twice as much for an
-// hour and 1.25 times for five minutes. Past these counts, upkeep has cost half
-// of what writing again would, and a pause that long rarely ends soon.
+// Reading costs at most a tenth of the input price (newer models less), writing
+// again twice as much for an hour and 1.25 times for five minutes. Past these
+// counts, upkeep has cost up to half of what writing again would, and a pause
+// that long rarely ends soon.
 const MOST = { '1h': 10, '5m': 6 }
 // A short conversation is written again for next to nothing.
 const WORTH_IT = 50_000

@@ -14,9 +14,10 @@ from pathlib import Path
 
 from . import i18n, invoices as inv, paths
 
-# The next subscription invoice is due after this many days at the latest.
-# Missing, the balance keeps going with the amount of the last one.
-INVOICE_DUE_AFTER = 31
+# A subscription invoice may be this much longer than the days it pays for (a
+# month has up to 31). After that the next one is missing, and the balance
+# keeps going with the amount of the last one.
+DUE_LATER = 1
 
 # Rounding: every project value is rounded to cents, the total is not.
 CENT = 0.01
@@ -134,21 +135,19 @@ def run(result, invoices=None, records=None, today=None, backfill_meta=None,
         else i18n.t("chk_split_bad", lang, names=", ".join(off))))
 
     # 4. The last subscription invoice is not overdue.
-    subs = [inv.as_date(e.get("date")) for e in (invoices or [])
-            if isinstance(e, dict) and (e.get("kind") or "subscription") == "subscription"]
-    subs = [d for d in subs if d]
-    if subs and today:
-        last = max(subs)
-        age = (today - last).days
+    newest = inv.paid_until(invoices)
+    if newest and today:
+        last, days = newest
+        age, due = (today - last).days, days + DUE_LATER
         priced = sub.get("from_prices") or 0
-        if age > INVOICE_DUE_AFTER and priced:
+        if age > due and priced:
             # The plan price fills in, so this is no gap, only less exact.
             findings.append(_finding(True, i18n.t(
                 "chk_invoice_priced", lang, date=_date(last.isoformat(), lang), days=age,
                 priced=money(priced))))
         else:
-            key = "chk_invoice_ok" if age <= INVOICE_DUE_AFTER else "chk_invoice_bad"
-            findings.append(_finding(age <= INVOICE_DUE_AFTER, i18n.t(
+            key = "chk_invoice_ok" if age <= due else "chk_invoice_bad"
+            findings.append(_finding(age <= due, i18n.t(
                 key, lang, date=_date(last.isoformat(), lang), days=age)))
 
     # 5. No process counts twice: the measured sessions add up to exactly the

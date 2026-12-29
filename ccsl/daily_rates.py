@@ -14,17 +14,18 @@ from datetime import datetime, timezone
 
 from . import archive, invoices as inv, timeline
 
-# The plans behave like their names: Max 5x and Max 20x are five and twenty
-# times Pro. Ultra currently shares the rate limit tier of Max 20x.
+# Usage per week, as published at https://claude.com/pricing: Max five times
+# Pro, Ultra ten times. Max 20x is the former name of Ultra; the twenty stood
+# for its five hours, not for its week.
 FACTORS = {
     "Ultra": 1.0,
     "Max 20x": 1.0,
-    "Max 5x": 1.0 / 4,
-    "Team": 1.0 / 4,
-    "Pro": 1.0 / 20,
+    "Max 5x": 1.0 / 2,
+    "Team": 1.0 / 2,
+    "Pro": 1.0 / 10,
     # The free tier is tight and lacks the large models. A tenth of Pro is a
     # generous assumption.
-    "Free": 1.0 / 200,
+    "Free": 1.0 / 100,
 }
 
 
@@ -46,6 +47,17 @@ def measured(records, invoices, prices=None):
             entry["usd"] += usd
             entry["days"].add(day)
     return {plan: e["usd"] / len(e["days"]) for plan, e in per_plan.items() if e["days"]}
+
+
+def working_days(records, prices=None):
+    """How many days a week were worked on, on average. Without any: all."""
+    days = {day for record in records or []
+            for day in timeline.per_day(record, prices) or _whole(record)}
+    if not days:
+        return 7.0
+    first, last = min(days), max(days)
+    weeks = (last.toordinal() - last.weekday() - first.toordinal() + first.weekday()) // 7 + 1
+    return len(days) / weeks
 
 
 def _whole(record):

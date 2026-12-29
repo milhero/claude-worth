@@ -15,7 +15,7 @@ File other-machines.json, a list of entries:
 
 import json
 
-from . import archive, paths
+from . import archive, paths, weights
 
 
 def default_path(env=None):
@@ -45,12 +45,12 @@ def value(entries, prices, project=None, start=None, end=None):
             continue
         usd, tokens, unpriced = 0.0, 0.0, []
         for model, values in entry["models"].items():
-            mass = archive.weighted_tokens(values if isinstance(values, dict) else {})
-            price = prices.get(model) or prices.get(archive.AVERAGE)
+            mass = archive.weighted_tokens(values if isinstance(values, dict) else {}, model)
+            price = archive.price_of(prices, model)
             tokens += mass
             if price:
                 usd += mass * price
-            if not prices.get(model):
+            if not prices.get(archive.base_model(model)):
                 unpriced.append(model)
         result.append({
             "project": entry["project"], "source": entry.get("source") or "",
@@ -61,7 +61,7 @@ def value(entries, prices, project=None, start=None, end=None):
     return result
 
 
-TOKEN_FIELDS = ("in", "out", "cache_read", "cache_write")
+TOKEN_FIELDS = weights.FIELDS
 
 
 def export(records, source, shares):
@@ -87,9 +87,14 @@ def export(records, source, shares):
                     continue
                 sums = entry["models"].setdefault(model, dict.fromkeys(TOKEN_FIELDS, 0.0))
                 for field in TOKEN_FIELDS:
-                    value = values.get(field)
+                    value = values.get(field, values.get("cache_write")
+                                       if field == weights.HOUR else None)
                     if isinstance(value, (int, float)) and not isinstance(value, bool):
-                        sums[field] += value * part
+                        sums[field] += value * part * (values.get("premium") or 1)
+            # What no cost line covers is kept as so many input tokens.
+            for model, mass in (rec.get("missing") or {}).items():
+                sums = entry["models"].setdefault(model, dict.fromkeys(TOKEN_FIELDS, 0.0))
+                sums["in"] += mass * part
     result = []
     for name in sorted(projects):
         entry = projects[name]

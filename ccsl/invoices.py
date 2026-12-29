@@ -16,7 +16,7 @@ File format (invoices.json):
                   {"date": "2026-02-02", "amount": 5.00, "kind": "extra"}]}
 
 "kind": "extra" marks a one-off purchase (extra usage) instead of a
-subscription invoice.
+subscription invoice. "months": 12 marks one that pays for a year ahead.
 
 Days after the newest invoice's span have no invoice yet. If the file has
 plan prices, those days are priced from the plan that was in force, so the
@@ -81,6 +81,16 @@ def canonical_plan(name):
     return named.get(text, name)
 
 
+def _span(day, months):
+    """Days an invoice pays for, while no later one says so."""
+    if not isinstance(months, int) or isinstance(months, bool) or months < 2:
+        return OPEN_SPAN_DAYS
+    years, month = divmod(day.month - 1 + months, 12)
+    year, month = day.year + years, month + 1
+    last = calendar.monthrange(year, month)[1]
+    return (date(year, month, min(day.day, last)) - day).days
+
+
 def _entries(invoices, kind=None):
     """Valid entries sorted by date, optionally of one kind only.
 
@@ -98,7 +108,8 @@ def _entries(invoices, kind=None):
         own = entry.get("kind") or "subscription"
         if kind is not None and own != kind:
             continue
-        valid.append((day, float(amount), canonical_plan(entry.get("plan"))))
+        valid.append((day, float(amount), canonical_plan(entry.get("plan")),
+                      _span(day, entry.get("months"))))
     valid.sort(key=lambda e: e[0])
     return valid
 
@@ -111,11 +122,12 @@ def ordered(invoices):
     out of every daily fee.
     """
     merged = []
-    for day, amount, plan in _entries(invoices, kind="subscription"):
+    for day, amount, plan, span in _entries(invoices, kind="subscription"):
         if merged and merged[-1][0] == day:
-            merged[-1] = (day, merged[-1][1] + amount, plan or merged[-1][2])
+            merged[-1] = (day, merged[-1][1] + amount, plan or merged[-1][2],
+                          max(span, merged[-1][3]))
         else:
-            merged.append((day, amount, plan))
+            merged.append((day, amount, plan, span))
     return merged
 
 
@@ -123,7 +135,7 @@ def extras_total(invoices, start=None, end=None):
     """Sum of one-off purchases in the period. They pay for usage, not time,
     so they are not spread over days."""
     total = 0.0
-    for day, amount, _ in _entries(invoices, kind="extra"):
+    for day, amount, *_ in _entries(invoices, kind="extra"):
         if start and day < start:
             continue
         if end and day > end:
@@ -134,11 +146,11 @@ def extras_total(invoices, start=None, end=None):
 
 def _covering(day, merged):
     """The invoice covering this day, with its length in days."""
-    for i, (when, amount, plan) in enumerate(merged):
+    for i, (when, amount, plan, span) in enumerate(merged):
         if when > day:
             break
         nxt = merged[i + 1][0] if i + 1 < len(merged) else None
-        length = (nxt - when).days if nxt else OPEN_SPAN_DAYS
+        length = (nxt - when).days if nxt else span
         if nxt is not None and day >= nxt:
             continue
         return amount, max(1, length), plan
@@ -151,6 +163,12 @@ def daily_fee(day, invoices):
     if amount is None or not length:
         return 0.0
     return amount / length
+
+
+def paid_until(invoices):
+    """(date, days it pays for) of the newest subscription invoice, or None."""
+    merged = ordered(invoices)
+    return (merged[-1][0], merged[-1][3]) if merged else None
 
 
 def plan_on(day, invoices):
@@ -237,7 +255,7 @@ def fee_for_day(day, invoices, pricing=None):
     plan, the newest invoice carries on as before.
     """
     merged = ordered(invoices)
-    if pricing and merged and day >= merged[-1][0] + timedelta(days=OPEN_SPAN_DAYS):
+    if pricing and merged and day >= merged[-1][0] + timedelta(days=merged[-1][3]):
         fee = pricing.fee(day, canonical_plan(merged[-1][2]))
         if fee is not None:
             return fee, True

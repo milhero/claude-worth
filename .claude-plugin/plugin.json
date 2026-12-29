@@ -1,7 +1,7 @@
 {
   "name": "worth",
   "displayName": "claude-worth",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "Cost per project against your real Claude subscription, and your limits always in view. Terminal and desktop app.",
   "author": {
     "name": "milhero",

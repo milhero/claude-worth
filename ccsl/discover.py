@@ -179,7 +179,7 @@ def run(env=None, records=None, cfg=None, scan=True):
         issues.append("high_unassigned")
 
     invoices, currency = inv.load(env=env)
-    subs = [d for d, _, _ in inv.ordered(invoices)]
+    subs = [d for d, *_ in inv.ordered(invoices)]
     gaps = [(a.isoformat(), b.isoformat()) for a, b in zip(subs, subs[1:])
             if (b - a).days > 35]
     if not invoices:

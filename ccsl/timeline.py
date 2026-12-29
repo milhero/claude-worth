@@ -20,6 +20,7 @@ The status line uses the same weights, only without the look ahead (follow).
 import copy
 from datetime import datetime
 
+from . import weights
 from .rules import is_temp, normalize
 from .commands import paths_in_command
 
@@ -39,9 +40,6 @@ FOLDER = 0.4
 
 WRITERS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 KINDS = ("write", "read", "command", "stand")
-TOKENS = (("in", "input_tokens"), ("out", "output_tokens"),
-          ("cache_read", "cache_read_input_tokens"),
-          ("cache_write", "cache_creation_input_tokens"))
 # Folders kept below a repository, enough for rules that split a monorepo.
 DEPTH_IN_REPO = 3
 DEPTH = 8
@@ -134,7 +132,7 @@ class Stream:
         self.places, self.counted = places, counted
         self.requests, self.order = {}, []
 
-    def add(self, record, ms):
+    def add(self, record, ms, subagent=False):
         message = record.get("message") or {}
         usage = message.get("usage") or {}
         rid = record.get("requestId")
@@ -147,7 +145,8 @@ class Stream:
                 self.requests[rid] = entry
             # The same answer may also stand in another log of the session.
             if usage and not (rid and rid in self.counted):
-                entry["tokens"] = [usage.get(source) or 0 for _, source in TOKENS]
+                entry["model"], entry["tokens"] = weights.of_answer(
+                    usage, entry["model"], subagent)
             if rid:
                 self.counted.add(rid)
         for kind, raw in touched(record):
@@ -181,7 +180,7 @@ class Stream:
             now["end"] = entry["ms"]
             data["n"] += 1
             if entry["tokens"] and any(entry["tokens"]):
-                sums = data["tokens"].setdefault(entry["model"] or "?", [0, 0, 0, 0])
+                sums = data["tokens"].setdefault(entry["model"], [0] * len(weights.FIELDS))
                 for i, value in enumerate(entry["tokens"]):
                     sums[i] += value
             marks = list(entry["seen"]) + ([("stand", stand[0])] if stand else [])
@@ -353,7 +352,8 @@ def _projects(record, ctx):
 
 def raw_cost(segment, prices):
     from . import archive
-    return sum(archive.weighted_tokens(dict(zip([f for f, _ in TOKENS], values)))
+    agent = bool(segment.get("log"))
+    return sum(weights.weighted(weights.of_segment(values, agent), model)
                * (archive.price_of(prices, model) or 0.0)
                for model, values in (segment.get("tokens") or {}).items())
 

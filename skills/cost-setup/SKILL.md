@@ -37,6 +37,7 @@ Ask where the user can see their invoices. Usually: claude.ai → Settings → B
 
 Write the invoices file named in `invoices.path`:
 `{"currency": "EUR", "invoices": [{"date": "2026-01-24", "amount": 21.42, "plan": "Pro"}]}`
+Ask whether the plan is paid monthly or yearly. An invoice that pays for a year ahead gets `"months": 12`, otherwise its whole amount falls on its first 30 days.
 Plan names: `Pro`, `Max 5x`, `Max 20x`, `Ultra`, `Team`. Read every amount back to the user before writing. Never guess an amount.
 
 Optional, so the balance keeps up between invoices: ask what the user pays per month before tax and which tax rate applies, then add `"prices": {"Max 5x": 90, "Max 20x": 180}` and `"vat_percent": 19` to the same file (use the user's numbers). Days after the newest invoice are then priced from the plan that is in force, and the report marks that share. Keep the prices when you rewrite the file.

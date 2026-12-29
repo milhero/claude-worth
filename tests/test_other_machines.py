@@ -41,7 +41,8 @@ class TestExport(unittest.TestCase):
         self.assertEqual(pcn["source"], "Mac")
         self.assertEqual((pcn["from"], pcn["to"]), ("2026-12-17", "2026-12-19"))
         self.assertEqual(pcn["models"], {"claude-opus-5-5": {
-            "in": 85, "out": 320, "cache_read": 780, "cache_write": 40}})
+            "in": 85, "out": 320, "cache_read": 780, "cache_write": 40,
+            "cache_write_1h": 40}})
         self.assertEqual(entries["worth"]["models"]["claude-opus-5-5"]["out"], 100)
         self.assertEqual(entries["worth"]["to"], "2026-12-17")
 

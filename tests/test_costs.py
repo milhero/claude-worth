@@ -18,7 +18,7 @@ INVOICES = [{"date": "2026-01-24", "amount": 20.0, "plan": "Pro"},
 class TestInvoices(unittest.TestCase):
     def test_same_day_invoices_add_up_and_extras_cover_no_span(self):
         merged = inv.ordered(INVOICES)
-        self.assertEqual([(d.isoformat(), a) for d, a, _ in merged],
+        self.assertEqual([(d.isoformat(), a) for d, a, *_ in merged],
                          [("2026-01-24", 20.0), ("2026-03-08", 100.0)])
         self.assertEqual(inv.extras_total(INVOICES), 5.0)
 

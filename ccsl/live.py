@@ -19,7 +19,7 @@ import json
 import re
 from datetime import datetime, timezone
 
-from . import (account, attribution, cache, i18n, paths, plan_history, processes, project_costs,
+from . import (account, archive, attribution, cache, i18n, paths, plan_history, processes, project_costs,
                session_project, sources)
 
 i18n.add({
@@ -224,8 +224,9 @@ def _subagents(session, env=None):
     told = session_project.read_state(session, env).get("agents")
     if isinstance(told, dict) and cache.now() - (told.get("at") or 0) <= REPORTED:
         return int(told.get("running") or 0)
-    logs = paths.logs_dir(env).glob("*/{}/subagents/**/*.jsonl".format(session))
-    return sum(1 for log in logs if (cache.age(log) or 0) <= SILENT)
+    folders = paths.logs_dir(env).glob("*/{}/subagents".format(session))
+    return sum(1 for folder in folders for log in archive.agent_logs(folder)
+               if (cache.age(log) or 0) <= SILENT)
 
 
 def report_agents(session, running, env=None):

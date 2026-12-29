@@ -92,13 +92,16 @@ def shares(record, ctx, prices=None):
 
 
 def evaluate(records, ctx, invoices, start=None, end=None, backfill_days=None, rates=None,
-             pricing=None, prices=None):
+             pricing=None, prices=None, today=None):
     """The balance over the given sessions.
 
     backfill_days adds estimated daily values for the time before the
     archive, in the same shape as the measured ones. That spreads the fee of
     those days just as precisely, without a second way of computing. The
     amounts are kept apart so measurement and estimate stay distinguishable.
+
+    The fee runs over the whole period asked for, without one from the first
+    day of work until today. Days nobody worked on stay visible as unused.
     """
     start = inv.as_date(start)
     end = inv.as_date(end)
@@ -157,8 +160,11 @@ def evaluate(records, ctx, invoices, start=None, end=None, backfill_days=None, r
     sub_per_project = collections.Counter()
     paid = unused = from_prices = 0.0
     days = sorted(per_day)
-    if days and invoices:
-        current, last = days[0], days[-1]
+    first, last = start or (days[0] if days else None), end or (days[-1] if days else None)
+    if today and last:
+        last = max(days[-1:] + [min(end or today, today)])
+    if first and last and invoices:
+        current = first
         while current <= last:
             fee, priced = inv.fee_for_day(current, invoices, pricing)
             paid += fee
@@ -191,8 +197,7 @@ def evaluate(records, ctx, invoices, start=None, end=None, backfill_days=None, r
         })
 
     assigned_total = sum(sub_per_project.values())
-    extras = inv.extras_total(invoices, start=days[0] if days else None,
-                              end=days[-1] if days else None)
+    extras = inv.extras_total(invoices, start=first, end=last)
     return {
         "period": {
             "from": days[0].isoformat() if days else None,

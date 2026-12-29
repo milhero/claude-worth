@@ -197,7 +197,7 @@ def first_use(invoices, history_file=None):
     Nothing before can have been Claude Code work, however far back the git
     history goes.
     """
-    candidates = [day for day, _, _ in inv.ordered(invoices)]
+    candidates = [day for day, *_ in inv.ordered(invoices)]
     target = Path(history_file) if history_file else paths.claude_dir() / "history.jsonl"
     try:
         with target.open(encoding="utf-8", errors="replace") as f:

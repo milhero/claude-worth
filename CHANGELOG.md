@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.6.1
+
+- Tokens are weighed with the ratios Anthropic publishes, per model: reading the cache costs a tenth of the input price for older models and a twentieth or a fortieth for newer ones, writing it for an hour costs twice the input price. Until now every model counted alike, so long reading looked too expensive and new writing too cheap when a session was split between projects, and work of killed processes was priced wrong. Fast mode and long prompts of Haiku 5.5 count at their multiple, web searches no longer blur the token prices.
+- Agents of a workflow count. Their logs lie one folder deeper and were missed.
+- A branched session, or one that goes on after a full context, starts with a copy of the conversation before it. Those answers now count once, in the session and on the day they were given.
+- Invoices for a year ahead: `"months": 12` spreads the amount over the year and stops the reminder for a missing invoice until it is over.
+- `--period` spreads the fee of the whole period, not only from the first to the last day of work in it. Without a period the days off since the last work count as unused too.
+- The comparison of plans uses the published weekly limits (Max 5x five times Pro, Ultra ten times) and as many working days a week as you really worked, instead of seven.
+- Work from another machine is priced under every spelling of a model name, and brings along what no cost line covered.
+
+The archive is brought up to date on the next runs, spread over a few minutes. Totals change a little: up for work done by workflows, down for branched sessions.
+
 ## 1.6.0
 
 - When a limit stops a session, a button above the prompt lets just that one continue after the reset, and says when. Until now that took the switch for all sessions or a command. After the reset it reads "Continue now".

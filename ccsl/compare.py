@@ -21,12 +21,15 @@ ONLY_IF_MEASURED = ("Ultra",)
 # longer, parts of it would not be possible at all.
 WITHOUT_LARGE_MODELS = ("Free",)
 
-DAYS_PER_WEEK = 7.0
 WEEKS_PER_MONTH = 4.345
 
 
-def weeks_per_plan(usd_total, rates):
-    """Per plan {weeks, months, per_week, measured, without_large_models}."""
+def weeks_per_plan(usd_total, rates, days_per_week=7.0):
+    """Per plan {weeks, months, per_week, measured, without_large_models}.
+
+    The rates count per working day, so a week has as many of them as were
+    worked on average.
+    """
     if not usd_total or usd_total <= 0 or not rates:
         return {}
     full = daily_rates.derive(rates)
@@ -38,7 +41,7 @@ def weeks_per_plan(usd_total, rates):
         measured = plan in rates
         if not rate or (plan in ONLY_IF_MEASURED and not measured):
             continue
-        per_week = rate * DAYS_PER_WEEK
+        per_week = rate * days_per_week
         if per_week <= 0:
             continue
         weeks = usd_total / per_week

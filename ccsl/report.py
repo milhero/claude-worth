@@ -127,13 +127,15 @@ i18n.add({
     "cmp_no_large": (", without Opus and Fable", ", ohne Opus und Fable"),
     "cmp_note": (
         "Based on the measured daily rates: what accrued on a working day under a plan.\n"
-        "Plans never used follow the ratio of their names, relative to the nearest\n"
-        "measured plan. A rough calculation: it assumes the same work could be\n"
-        "stretched, which is not true with a deadline.",
+        "Plans never used follow the published ratio of their weekly limits, relative\n"
+        "to the nearest measured plan. A week has as many working days as yours have on\n"
+        "average. A rough calculation: it assumes the same work could be stretched,\n"
+        "which is not true with a deadline.",
         "Grundlage sind die gemessenen Tagessätze: was unter einer Stufe an einem\n"
-        "Arbeitstag tatsächlich anfiel. Nie genutzte Stufen folgen dem Verhältnis ihrer\n"
-        "Namen, bezogen auf die nächste gemessene Stufe. Eine Überschlagsrechnung: sie\n"
-        "unterstellt, dass sich dieselbe Arbeit strecken ließe, was bei einem Termin\n"
+        "Arbeitstag tatsächlich anfiel. Nie genutzte Stufen folgen dem veröffentlichten\n"
+        "Verhältnis ihrer Wochenlimits, bezogen auf die nächste gemessene Stufe. Eine\n"
+        "Woche hat so viele Arbeitstage wie im Schnitt bei dir. Eine Überschlagsrechnung:\n"
+        "sie unterstellt, dass sich dieselbe Arbeit strecken ließe, was bei einem Termin\n"
         "nicht stimmt."),
 })
 
@@ -540,7 +542,8 @@ def comparison(result, project=None, color=False, lang="en"):
     for p in chosen:
         lines.append("{}  {}".format(attribution.display_name(p["name"], lang),
                                      _money(p.get("api_usd"), "USD", lang)))
-        rows = compare.weeks_per_plan(p.get("api_usd"), rates)
+        rows = compare.weeks_per_plan(p.get("api_usd"), rates,
+                                      result.get("working_days") or 7.0)
         if not rows:
             lines.append(_q("  " + i18n.t("cmp_no_rates", lang), color))
             lines.append("")

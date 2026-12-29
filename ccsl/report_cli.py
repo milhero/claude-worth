@@ -166,9 +166,11 @@ class Run:
                 self.rates, self.cfg, path=backfill.frozen_path(self.env), refreeze=refreeze)
         result = attribution.evaluate(self.records, self.ctx, self.invoices, start=start,
                                       end=end, backfill_days=backfill_days, rates=self.rates,
-                                      pricing=self.pricing, prices=self.prices)
+                                      pricing=self.pricing, prices=self.prices,
+                                      today=self.today)
         result["families"] = self.links
         result["daily_rates"] = self.rates
+        result["working_days"] = daily_rates.working_days(self.records, self.prices)
         result["backfill"] = meta
         if start:
             result["period"]["requested"] = [start, end]
