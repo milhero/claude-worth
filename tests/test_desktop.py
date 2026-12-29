@@ -270,6 +270,25 @@ class TestGoingOn(Desk):
         self.assertFalse(said["keep_going"])
         self.assertEqual(self.ask(ask="keep_warm", args="aus")["keep_warm"], 0)
 
+    def test_pace_is_the_share_of_the_window_that_has_passed(self):
+        now = datetime(2026, 12, 29, 16, 0, tzinfo=timezone.utc)
+        for kind, ahead, even in (("weekly_all", timedelta(hours=14), 92),
+                                  ("weekly_scoped", timedelta(days=3, hours=12), 50),
+                                  ("session", timedelta(hours=1), 80),
+                                  ("session", timedelta(hours=5), 0),
+                                  ("session", timedelta(0), 100),
+                                  # An end that does not fit the length says nothing.
+                                  ("session", timedelta(hours=6), None),
+                                  ("weekly_all", timedelta(minutes=-1), None),
+                                  ("unknown", timedelta(hours=1), None)):
+            window = {"kind": kind, "resets_at": (now + ahead).isoformat()}
+            self.assertEqual(desktop.pace(window, now), even, (kind, ahead))
+        self.assertIsNone(desktop.pace({"kind": "session", "resets_at": None}, now))
+
+    def test_a_gauge_says_its_pace_in_words(self):
+        gauge = self.ask(usage=CARD)["gauges"][0]
+        self.assertEqual(gauge["pace_text"], "even pace: {} %".format(gauge["pace"]))
+
     def test_hours_that_make_no_sense_do_no_harm(self):
         for held, hours in ((1.5, 1.5), (99, 24), (-1, 0), ("4", 0), (True, 0), (None, 0)):
             self.assertEqual(desktop.warm_hours({"keep_warm": True, "keep_warm_hours": held}), hours)

@@ -29,6 +29,7 @@ i18n.add({
     "dt_limits": ("Limits", "Limits"),
     "dt_spent": ("Work today, at API prices", "Arbeit heute, zu API-Preisen"),
     "dt_resets": ("resets {when}", "neu {when}"),
+    "dt_pace": ("even pace: {n} %", "gleichmäßig wären {n} %"),
     "dt_no_today": ("Not added up yet today.", "Heute noch nicht zusammengezählt."),
     "dt_no_limits": ("The app reports no limits yet.", "Die App meldet noch keine Limits."),
     "dt_going": ("Go on by itself", "Von selbst weiterarbeiten"),
@@ -70,6 +71,8 @@ i18n.add({
 
 OFF = ("off", "aus", "cancel", "stop", "abbrechen")
 ON = ("on", "an", "ein")
+# How long the windows run, in seconds. Claude names only their end.
+LENGTH = {"session": 5 * 3600, "weekly_all": 7 * 86400, "weekly_scoped": 7 * 86400}
 SWITCHES = {"keep_going": "dt_going", "keep_warm": "dt_warm"}
 
 
@@ -111,6 +114,19 @@ def _windows(data, env):
         if found and kind not in have and when and when > datetime.now(timezone.utc):
             known["windows"].append(found)
     return known
+
+
+def pace(window, now):
+    """How much would be used by now if the window were used evenly, in percent.
+
+    That is the share of its time that has passed. None where the end is not
+    known, or lies further off than the window is long.
+    """
+    length, end = LENGTH.get(window["kind"]), sources._from_iso(window.get("resets_at"))
+    if not length or not end:
+        return None
+    left = (end - now).total_seconds() / length
+    return round(100 * (1 - left)) if 0 <= left <= 1 else None
 
 
 def _spread(session):
@@ -172,11 +188,14 @@ def drawing(state, windows, session, cfg, env=None):
     gauges = []
     for w in windows:
         when = draw.format_reset(sources._from_iso(w.get("resets_at")), now, lang)
+        even = pace(w, now)
         gauges.append({
             "id": w["kind"] + (":" + w["model"] if w.get("model") else ""),
             "label": w.get("model") or i18n.t(names.get(w["kind"], ""), lang),
             "percent": max(0, min(100, round(w["percent"]))),
             "level": draw.level(w["percent"], limits["warn"], limits["critical"]),
+            "pace": even,
+            "pace_text": i18n.t("dt_pace", lang, n=even) if even is not None else "",
             "reset": i18n.t("dt_resets", lang, when=when) if when else ""})
     result = {"plan": state.get("plan"), "gauges": gauges,
               "keep_going": bool(cfg.get("keep_going")), "keep_warm": warm_hours(cfg),

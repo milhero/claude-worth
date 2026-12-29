@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.0
+
+- The pane of the desktop app shows for each limit where even use would be by now, as a mark on the bar and as a number. Whoever is below it has room left, whoever is above it uses the window up early.
+
 ## 1.3.0
 
 - In the Claude desktop app a quiet line above the prompt shows plan, limits and the cost of the day. "Details" opens a pane with the limits, today's work per project and a switch. Nothing is written into the conversation. It comes with the plugin and needs Claude Code 2.1.287 or newer; the terminal keeps its status line.

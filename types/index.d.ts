@@ -5,6 +5,9 @@ export type Gauge = {
   percent: number
   level: 'ok' | 'warn' | 'crit'
   reset: string
+  /** What even use of the window would have reached by now, in percent. */
+  pace: number | null
+  pace_text: string
 }
 
 export type View = {

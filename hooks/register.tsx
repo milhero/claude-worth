@@ -17,7 +17,7 @@ const EVERY = 60_000
 // open sessions share one reading.
 const CARD_AFTER = 180
 
-const view = atom({ plugin: 'worth', key: 'view' } as const, null, { shape: 'view-2' })
+const view = atom({ plugin: 'worth', key: 'view' } as const, null, { shape: 'view-3' })
 // When the cache was last kept warm, as a time of day.
 const warmed = atom({ plugin: 'worth', key: 'warmed' } as const, '', { shape: 'warmed-1' })
 
@@ -266,9 +266,25 @@ export const register: Register = on => {
     const { words } = now
     const isTerminal = e.surface === 'terminal'
     const track = isTerminal ? 'userMessageBackground' : 'promptBorder'
-    const bar = (share: number, color: string) => (
-      <Box width="100%" height={isTerminal ? 1 : 0.3} backgroundColor={track}>
-        <Box width={`${share}%`} height={isTerminal ? 1 : 0.3} backgroundColor={color} />
+    const thick = isTerminal ? 1 : 0.3
+    // The mark stands at the end of an unseen box as wide as the pace, a little
+    // taller than the bar where the surface draws parts of a cell.
+    const bar = (share: number, color: string, pace: number | null = null) => (
+      <Box width="100%" height={thick} backgroundColor={track}>
+        <Box width={`${share}%`} height={thick} backgroundColor={color} />
+        {pace !== null && (
+          <Box
+            key="pace"
+            position="absolute"
+            top={isTerminal ? 0 : -0.15}
+            left={0}
+            width={`${pace}%`}
+            height={isTerminal ? 1 : 0.6}
+            justifyContent="flex-end"
+          >
+            <Box width={isTerminal ? 1 : 0.25} height="100%" backgroundColor="text" />
+          </Box>
+        )}
       </Box>
     )
 
@@ -292,11 +308,16 @@ export const register: Register = on => {
                   {one.percent} %
                 </Text>
               </Box>
-              {bar(one.percent, LEVEL[one.level])}
-              {one.reset && (
-                <Text size="footnote" dimColor>
-                  {one.reset}
-                </Text>
+              {bar(one.percent, LEVEL[one.level], one.pace)}
+              {(one.reset || one.pace_text) && (
+                <Box justifyContent="space-between" gap="md">
+                  <Text size="footnote" dimColor>
+                    {one.reset}
+                  </Text>
+                  <Text size="footnote" tabular dimColor>
+                    {one.pace_text}
+                  </Text>
+                </Box>
               )}
             </Box>
           ))}

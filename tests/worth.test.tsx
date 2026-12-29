@@ -36,8 +36,8 @@ const PANE = {
 const DRAWN = {
   plan: 'Ultra',
   gauges: [
-    { id: 'weekly_all', label: 'Woche', percent: 8, level: 'ok', reset: 'neu morgen 07:00' },
-    { id: 'weekly_scoped:Fable', label: 'Fable', percent: 84, level: 'crit', reset: 'neu morgen 07:00' },
+    { id: 'weekly_all', label: 'Woche', percent: 8, level: 'ok', reset: 'neu morgen 07:00', pace: 92, pace_text: 'gleichmäßig wären 92 %' },
+    { id: 'weekly_scoped:Fable', label: 'Fable', percent: 84, level: 'crit', reset: '', pace: null, pace_text: '' },
   ],
   today: { label: 'heute', total: '41 $', projects: [{ name: 'aurora', usd: '41,00 $', share: 100 }] },
   agents: '3 Agenten arbeiten',
@@ -167,6 +167,18 @@ test('the pane shows the projects and switches going on', async ($, on) => {
   expect(asked.at(-1)?.args).toBe('on')
   expect((await ui.find({ key: 'continue' }))?.text).toBe('Ausschalten')
   await ui.unmount()
+})
+
+test('the pane marks where even use would be, only where that is known', async ($, on) => {
+  const { clock } = world(on, () => DRAWN)
+  await $.session.start(START)
+  await clock.advance(1_500)
+  for (const surface of ['desktop', 'terminal'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.find({ type: 'Text', text: /gleichmäßig wären 92 %/ })).toBeDefined()
+    expect((await ui.findAll({ key: 'pace' })).length).toBe(1)
+    await ui.unmount()
+  }
 })
 
 test('a booked time is handed in once, when it has come', async ($, on) => {

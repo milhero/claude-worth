@@ -96,7 +96,7 @@ Files, all in `~/.claude/claude-statusline/`: `cost-rules.json` (rules), `invoic
 
 ## In the desktop app
 
-The app draws no status line. The plugin puts one quiet line above the prompt instead: plan, limits with their reset, and what today's work is worth. **Details** (or `/worth`) opens a pane with the limits, today's cost per project and the two switches described below. It refreshes once a minute, writes nothing into the conversation and costs no tokens.
+The app draws no status line. The plugin puts one quiet line above the prompt instead: plan, limits with their reset, and what today's work is worth. **Details** (or `/worth`) opens a pane with the limits, today's cost per project and the two switches described below. A fine mark on each limit's bar shows where even use of the week or the five hours would be by now: a bar that ends before it leaves room, one that has passed it runs ahead. It refreshes once a minute, writes nothing into the conversation and costs no tokens.
 
 Plan and limits are those of the app's own login, which may be another one than the terminal's. They come from the app itself.
 
