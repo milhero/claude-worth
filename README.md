@@ -96,7 +96,7 @@ Files, all in `~/.claude/claude-statusline/`: `cost-rules.json` (rules), `invoic
 
 ## In the desktop app
 
-The app draws no status line. The plugin puts one quiet line above the prompt instead: plan, limits with their reset, and what today's work is worth. **Details** (or `/worth`) opens a pane with the limits, today's cost per project and the switch described below. It refreshes once a minute, writes nothing into the conversation and costs no tokens.
+The app draws no status line. The plugin puts one quiet line above the prompt instead: plan, limits with their reset, and what today's work is worth. **Details** (or `/worth`) opens a pane with the limits, today's cost per project and the two switches described below. It refreshes once a minute, writes nothing into the conversation and costs no tokens.
 
 Plan and limits are those of the app's own login, which may be another one than the terminal's. They come from the app itself.
 
@@ -115,8 +115,20 @@ A time can also be booked by hand, whatever the setting:
 | `/worth wake reset` | It goes on after the next reset of the fullest limit |
 | `/worth wake off` | Nothing is booked any more |
 | `/worth continue on`, `/worth continue off` | The switch |
+| `/worth warm on`, `/worth warm off` | Keeping the cache warm, see below |
 
-How it stays awake: one small background process asks the system for it and ends by itself when nothing is left to wait for. No admin rights, no system timer, nothing to clean up. On Windows it also sets a timer that wakes a computer you sent to sleep by hand, if your power plan allows wake timers. A sleeping Mac cannot be woken without root, so it is kept awake until the booked time; closing the lid still sends it to sleep, and the session then goes on when you open it. On battery only work in progress keeps the computer awake, waiting does not. The session has to stay open in the app.
+### Keeping the cache warm
+
+Claude Code keeps a conversation in the prompt cache for an hour on a subscription, five minutes with an API key. After a longer pause, the next message pays for reading all of it again. With `"keep_warm": true`, the switch in the pane or `/worth warm on`, a tiny side request reads the cache once more shortly before it runs out.
+
+- Nothing of it appears in the conversation, and Claude does not see it either.
+- It costs about a tenth of the input price of the conversation, once an hour; writing it again costs twice the input price. It uses your limits like any other request.
+- It ends after `keep_warm_hours` (4) without work in the session, near a limit (90 percent), and once upkeep has cost half of what writing again would. Conversations under 50,000 tokens are left alone.
+- The computer has to be on. It is not kept awake for this.
+
+### How it stays awake
+
+One small background process asks the system for it and ends by itself when nothing is left to wait for. No admin rights, no system timer, nothing to clean up. On Windows it also sets a timer that wakes a computer you sent to sleep by hand, if your power plan allows wake timers. A sleeping Mac cannot be woken without root, so it is kept awake until the booked time; closing the lid still sends it to sleep, and the session then goes on when you open it. On battery only work in progress keeps the computer awake, waiting does not. The session has to stay open in the app.
 
 ### live.json
 
@@ -173,6 +185,7 @@ Model and effort share one colour: Haiku green, Sonnet blue, Opus teal, Fable ma
 | `cache_seconds` | `300` | How often the account lookup refreshes |
 | `live_lookup` | `true` | Turn off to make no network request at all |
 | `keep_going` | `false` | Keep the computer awake while sessions work, and go on after a limit resets (see above) |
+| `keep_warm`, `keep_warm_hours` | `false`, `4` | Keep the prompt cache through a pause of so many hours (see above) |
 | `xhigh_as_ultracode` | `false` | Label `xhigh` as `ultracode` (cannot be measured, see below) |
 | `project_roots` | `[]` | Folders whose subfolders are projects even without git |
 | `git_author_emails` | `[]` | Your commit addresses, if git's `user.email` does not cover them all |

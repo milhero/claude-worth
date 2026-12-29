@@ -21,7 +21,7 @@ Set up claude-worth for this user. A plugin cannot register a status line by its
 4. Run the installer with the answers:
    `<python> "${CLAUDE_PLUGIN_ROOT}/install.py" --mode plugin --theme <layout> --lang <auto|en|de> --costs <on|off>` (add `--force` only if the user agreed to replace a foreign status line).
 
-   If the user wants to go on after a limit, set `"keep_going": true` in the `config.json` the installer names and leave its other keys as they are.
+   If the user wants to go on after a limit, set `"keep_going": true` (and `"keep_warm": true` to keep the prompt cache through pauses in the desktop app) in the `config.json` the installer names and leave its other keys as they are.
 
 5. Report in two or three sentences what changed and that the line appears with the next message. Point to `<python> "${CLAUDE_PLUGIN_ROOT}/statusline.py" --diagnose` for troubleshooting. If the installer warned that `~/.local/bin` is not on PATH, pass that on: it only matters for the `claude-costs` terminal command, `/worth:costs` works anyway.
 

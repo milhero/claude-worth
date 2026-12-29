@@ -5,8 +5,9 @@ the session knows, as JSON on stdin, and gets back finished words:
 
     in:  {"session", "cwd", "project_dir", "transcript", "cost", "agents",
           "usage": <the app's usage card>, "rate_limits": [...],
-          "ask": "" | "take" | "wake" | "limit" | "keep_going", "args": "3 min"}
-    out: {"plan", "gauges", "today", "agents", "wake", "keep_going", "words",
+          "ask": "" | "take" | "wake" | "limit" | "keep_going" | "keep_warm",
+          "args": "3 min"}
+    out: {"plan", "gauges", "today", "agents", "wake", "keep_going", "keep_warm", "words",
           "say": <answer to a command>, "go_on": <prompt whose time has come>}
 
 Everything here runs in a short-lived process and never touches the network;
@@ -37,6 +38,15 @@ i18n.add({
                     "geht es weiter, sobald es zurückgesetzt ist."),
     "dt_going_off": ("Off: after a limit, a session waits for you.",
                      "Aus: Nach einem Limit wartet eine Sitzung auf dich."),
+    "dt_warm": ("Keep the cache warm", "Zwischenspeicher warm halten"),
+    "dt_warm_on": ("On: in a pause of up to {n} hours, Claude keeps the conversation at hand. "
+                   "Your next message then costs less of your limits.",
+                   "An: In einer Pause von bis zu {n} Stunden bleibt das Gespräch bei Claude "
+                   "abrufbereit. Deine nächste Nachricht verbraucht dann weniger vom Limit."),
+    "dt_warm_off": ("Off: after an hour without a message, Claude has to read the whole "
+                    "conversation again.",
+                    "Aus: Nach einer Stunde Pause muss Claude das ganze Gespräch neu einlesen."),
+    "dt_warmed": ("Last done at", "Zuletzt um"),
     "dt_turn_on": ("Turn on", "Einschalten"),
     "dt_turn_off": ("Turn off", "Ausschalten"),
     "dt_wake": ("goes on {when}", "weiter {when}"),
@@ -60,6 +70,7 @@ i18n.add({
 
 OFF = ("off", "aus", "cancel", "stop", "abbrechen")
 ON = ("on", "an", "ein")
+SWITCHES = {"keep_going": "dt_going", "keep_warm": "dt_warm"}
 
 
 def _when(at, lang):
@@ -67,7 +78,7 @@ def _when(at, lang):
     return draw.format_reset(datetime.fromtimestamp(at, timezone.utc), now, lang)
 
 
-def set_keep_going(on, env=None):
+def switch(name, on, env=None):
     """Change this one setting and leave the rest of the file as it is."""
     path = config.default_path(env)
     try:
@@ -76,8 +87,16 @@ def set_keep_going(on, env=None):
         held = {}
     if not isinstance(held, dict):
         raise ValueError("config.json is no object")
-    held["keep_going"] = bool(on)
+    held[name] = bool(on)
     paths.write_atomic(path, json.dumps(held, indent=2, ensure_ascii=False) + "\n")
+
+
+def warm_hours(cfg):
+    """For how many hours of a pause the prompt cache is kept, 0 when off."""
+    hours = cfg.get("keep_warm_hours")
+    if not cfg.get("keep_warm") or isinstance(hours, bool) or not isinstance(hours, (int, float)):
+        return 0
+    return max(0, min(24, hours))
 
 
 def _windows(data, env):
@@ -104,10 +123,11 @@ def ask(what, args, session, windows, lang, env=None):
     if what == "take":
         found = awake.take(session, env=env)
         return {"go_on": found["text"]} if found else {}
-    if what == "keep_going":
-        on = args in ON if args in ON + OFF else not config.load(env=env).get("keep_going")
-        set_keep_going(on, env)
-        return {"say": i18n.t("dt_going_on" if on else "dt_going_off", lang)}
+    if what in SWITCHES:
+        on = args in ON if args in ON + OFF else not config.load(env=env).get(what)
+        switch(what, on, env)
+        hours = "{:g}".format(warm_hours(config.load(env=env)))
+        return {"say": i18n.t(SWITCHES[what] + ("_on" if on else "_off"), lang, n=hours)}
     if what == "limit":
         # Only a full window is a reason to wait. Other refusals are not ours.
         at = awake.after_reset(windows, spread=_spread(session))
@@ -159,8 +179,8 @@ def drawing(state, windows, session, cfg, env=None):
             "level": draw.level(w["percent"], limits["warn"], limits["critical"]),
             "reset": i18n.t("dt_resets", lang, when=when) if when else ""})
     result = {"plan": state.get("plan"), "gauges": gauges,
-              "keep_going": bool(cfg.get("keep_going")), "today": None, "agents": "", "wake": None,
-              "card_age": None}
+              "keep_going": bool(cfg.get("keep_going")), "keep_warm": warm_hours(cfg),
+              "today": None, "agents": "", "wake": None, "card_age": None}
     age = cache.age(live.reading_path(env))
     if age is not None and cache.belongs(live.reading_path(env), account.hosted(env)):
         # In steps of a minute: the mod redraws whenever something changes.
@@ -182,9 +202,10 @@ def drawing(state, windows, session, cfg, env=None):
         when = _when(booked["at"], lang)
         result["wake"] = {"at": int(booked["at"] * 1000), "isLimit": bool(booked.get("limit")),
                           "text": i18n.t("dt_wake", lang, when=when) if when else "…"}
-    result["words"] = {name: i18n.t("dt_" + name, lang) for name in (
+    hours = "{:g}".format(warm_hours(cfg))
+    result["words"] = {name: i18n.t("dt_" + name, lang, n=hours) for name in (
         "details", "title", "limits", "spent", "no_today", "no_limits", "going", "going_on",
-        "going_off", "turn_on", "turn_off", "cancel")}
+        "going_off", "warm", "warm_on", "warm_off", "warmed", "turn_on", "turn_off", "cancel")}
     return result
 
 
@@ -202,8 +223,9 @@ def answer(data, cfg, env=None, spawn_awake=None, spawn_refresh=None):
         pass
     known = _windows(data, env)
     said = ask(data.get("ask"), data.get("args"), session, known["windows"], lang, env)
-    if data.get("ask") == "keep_going":
-        cfg = dict(cfg, keep_going=bool(config.load(env=env).get("keep_going")))
+    if data.get("ask") in SWITCHES:
+        name = data["ask"]
+        cfg = dict(cfg, **{name: bool(config.load(env=env).get(name))})
     state = live.write(env, lang)
     result = dict(drawing(dict(state, plan=known["plan"]), known["windows"], session, cfg, env),
                   **said)

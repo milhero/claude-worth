@@ -1,12 +1,14 @@
-// The quiet line above the prompt in the desktop app, the pane behind it, and
-// going on after a limit. Everything is computed by ccsl/desktop.py; this file
-// asks once a minute, draws, and hands a prompt in when its time has come.
+// The quiet line above the prompt in the desktop app, the pane behind it, going
+// on after a limit, and keeping the prompt cache warm (warm.ts). What is drawn is
+// computed by ccsl/desktop.py; this file asks once a minute, draws, and hands a
+// prompt in when its time has come.
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Gauge, View } from '../types'
 import { askWorth } from './python'
 import type { Answer } from './python'
+import { begun, keepWarm } from './warm'
 
 const PANE = 'worth'
 const CARD = 'mcp__ccd_session_mgmt__get_usage'
@@ -15,7 +17,9 @@ const EVERY = 60_000
 // open sessions share one reading.
 const CARD_AFTER = 180
 
-const view = atom({ plugin: 'worth', key: 'view' } as const, null, { shape: 'view-1' })
+const view = atom({ plugin: 'worth', key: 'view' } as const, null, { shape: 'view-2' })
+// When the cache was last kept warm, as a time of day.
+const warmed = atom({ plugin: 'worth', key: 'warmed' } as const, '', { shape: 'warmed-1' })
 
 // The colours of the status line: nothing special stays plain, ochre from 50,
 // terracotta from 80 percent. Both hold on light and dark ground.
@@ -26,6 +30,8 @@ const LEVEL: Record<Gauge['level'], string> = {
 }
 
 let isAsking = false
+let isWarming = false
+let pause = begun(0, '')
 
 async function card($: EngineInterface): Promise<unknown> {
   try {
@@ -92,16 +98,45 @@ async function tick($: EngineInterface): Promise<void> {
   }
 }
 
+async function warm($: EngineInterface): Promise<void> {
+  const now = await read($, view)
+  if (isWarming || !now?.keep_warm) {
+    return
+  }
+  isWarming = true
+  try {
+    const fullest = Math.max(0, ...now.gauges.map(one => one.percent))
+    if (await keepWarm($, pause, now.keep_warm, fullest)) {
+      const at = new Date(await $.clock.now())
+      const two = (n: number) => String(n).padStart(2, '0')
+      await update($, warmed, () => `${two(at.getHours())}:${two(at.getMinutes())}`)
+    }
+  } catch {
+    // The cache runs out, as it does without us.
+  } finally {
+    isWarming = false
+  }
+}
+
+async function beginPause($: EngineInterface): Promise<void> {
+  const [now, model] = await Promise.all([$.clock.now(), $.session.model()])
+  pause = begun(now, model)
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
     await $.command.register({
       name: 'worth',
       description: 'Limits, today’s cost per project, and going on at a set time',
-      argumentHint: '[wake 3 min | wake 07:05 | wake reset | wake off | continue on | continue off]',
+      argumentHint: '[wake 3 min | wake 07:05 | wake reset | wake off | continue on|off | warm on|off]',
       immediate: true,
     })
-    $.clock.every(EVERY, () => tick($))
+    await beginPause($)
+    $.clock.every(EVERY, async () => {
+      await tick($)
+      await warm($)
+    })
     // A booked time is met within seconds, not within the minute.
     $.clock.every(5_000, async () => {
       const wake = (await read($, view))?.wake
@@ -116,6 +151,13 @@ export const register: Register = on => {
 
   on('turn.start', async ($, e, next) => {
     void tick($) // the computer stays awake from the first second of work
+    void beginPause($).catch(() => {})
+
+    return next(e)
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    void beginPause($).catch(() => {})
 
     return next(e)
   })
@@ -140,11 +182,9 @@ export const register: Register = on => {
 
   on('command.run', { command: 'worth' }, async ($, e) => {
     const [what = '', ...rest] = e.args.trim().split(/\s+/)
-    if (what === 'wake' || what === 'continue') {
-      const answer = await ask($, {
-        ask: what === 'wake' ? 'wake' : 'keep_going',
-        args: rest.join(' '),
-      })
+    const does = { wake: 'wake', continue: 'keep_going', warm: 'keep_warm' }[what]
+    if (does) {
+      const answer = await ask($, { ask: does, args: rest.join(' ') })
 
       return { text: answer?.say ?? 'Claude Worth: no Python 3.9+ found.' }
     }
@@ -219,6 +259,7 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Button, Text } = $.ui.resolve(e)
     const now: View | null = await read($, view)
+    const last = await read($, warmed)
     if (!now) {
       return <Text dimColor>…</Text>
     }
@@ -305,6 +346,20 @@ export const register: Register = on => {
               />
             </Box>
           )}
+        </Box>
+        <Box flexDirection="column" gap="sm">
+          <Box justifyContent="space-between" alignItems="center">
+            <Text weight="semibold">{words.warm}</Text>
+            <Button
+              key="warm"
+              label={(now.keep_warm ? words.turn_off : words.turn_on) ?? 'On / off'}
+              onPress={() => ask($, { ask: 'keep_warm', args: now.keep_warm ? 'off' : 'on' })}
+            />
+          </Box>
+          <Text size="footnote" dimColor>
+            {now.keep_warm ? words.warm_on : words.warm_off}
+            {now.keep_warm && last ? ` ${words.warmed} ${last}.` : ''}
+          </Text>
         </Box>
       </Box>
     )

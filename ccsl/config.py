@@ -45,6 +45,9 @@ DEFAULTS = {
     "live_lookup": True,
     # Keep the computer awake while sessions work, and go on after a limit reset
     "keep_going": False,
+    # Read the prompt cache once more before it runs out, for so many hours of a pause.
+    "keep_warm": False,
+    "keep_warm_hours": 4,
     # Cost tracker
     "cost_tracking": False,
     "backfill_measure": "lines",
