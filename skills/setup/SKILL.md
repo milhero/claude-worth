@@ -15,10 +15,13 @@ Set up claude-worth for this user. A plugin cannot register a status line by its
    - Language: automatic (from the system), English, German.
    - Terminal command: whether to add `claude-costs` to `~/.local/bin` (pass `--no-command` if not).
    - Cost tracker: on or off. On means: an archive of the session logs is kept (Claude Code deletes them after 30 days), and the line shows the running project's value. Mention that it can be set up in detail afterwards with `/worth:cost-setup`.
+   - Going on after a limit: on or off (default). On means: the computer stays awake while sessions work, and a session that ran into a limit goes on by itself once it resets. It is a switch in the desktop app too (`/worth`).
    If the user wants to see the layouts first, run `<python> "${CLAUDE_PLUGIN_ROOT}/statusline.py" --demo` and show the output.
 
 4. Run the installer with the answers:
    `<python> "${CLAUDE_PLUGIN_ROOT}/install.py" --mode plugin --theme <layout> --lang <auto|en|de> --costs <on|off>` (add `--force` only if the user agreed to replace a foreign status line).
+
+   If the user wants to go on after a limit, set `"keep_going": true` in the `config.json` the installer names and leave its other keys as they are.
 
 5. Report in two or three sentences what changed and that the line appears with the next message. Point to `<python> "${CLAUDE_PLUGIN_ROOT}/statusline.py" --diagnose` for troubleshooting. If the installer warned that `~/.local/bin` is not on PATH, pass that on: it only matters for the `claude-costs` terminal command, `/worth:costs` works anyway.
 

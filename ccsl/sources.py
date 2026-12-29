@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from . import i18n, paths
 from .model import Gauge, Status
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 
 # rate_limit_tier as Claude Code and the API name it -> (display, tier).
 # It only says how big a Max plan is. The plan itself comes from the

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0
+
+- In the Claude desktop app a quiet line above the prompt shows plan, limits and the cost of the day. "Details" opens a pane with the limits, today's work per project and a switch. Nothing is written into the conversation. It comes with the plugin and needs Claude Code 2.1.287 or newer; the terminal keeps its status line.
+- Going on after a limit: with `"keep_going": true` (or the switch in the pane) the computer stays awake while sessions work, and a session that ran into a full limit goes on once it resets. `/worth wake 3 min`, `/worth wake 07:05` and `/worth wake reset` book a time by hand. Works on Windows and macOS without admin rights and without a system timer. Off by default.
+- `live.json` holds plan, limits, today's cost per project and the number of agents at work, for dashboards and other programs.
+- The desktop app has a login of its own. claude-worth used to show plan and limits of the terminal's login there, for example "Pro" while the app ran on Ultra. It now knows the app's login, and never looks anything up for one login with the token of another.
+- Rules for whole sessions: with `"sessions": true` everything a session started in that folder does counts for the project, wherever its files lie. A prefix that starts with `*/` matches a folder of that name anywhere.
+
 ## 1.2.0
 
 - Switching accounts takes effect at once. Limits, plan and plan history belong to the login they were looked up with. After `/login` the line used to show the plan of the account before for up to an hour. Subscriptions of several logins that run side by side are added up.

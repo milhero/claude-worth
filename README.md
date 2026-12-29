@@ -1,6 +1,6 @@
 # claude-worth
 
-What your work with Claude Code is worth, per project, against what your subscription really costs. And your limits, always in view in the status line.
+What your work with Claude Code is worth, per project, against what your subscription really costs. And your limits, always in view: in the status line of the terminal and above the prompt in the desktop app.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/costs-dark.png">
@@ -36,7 +36,7 @@ Both ways write the `statusLine` key and one `Stop` hook into your Claude Code `
 
 To remove it, run `python3 install.py --uninstall`, or as a plugin user ask `/worth:setup` to remove it before `/plugin uninstall worth@milhero`. Your data (archive, invoices, rules) stays in `~/.claude/claude-statusline/` until you delete that folder.
 
-Needs Python 3.9 or newer, no packages. Works on Linux, macOS and Windows, with Claude Code 2.1.251 or newer.
+Needs Python 3.9 or newer, no packages. Works on Linux, macOS and Windows, with Claude Code 2.1.251 or newer. The line in the desktop app comes with the plugin and needs 2.1.287.
 
 Coming from the plugin `calm-statusline` (the earlier name): `/plugin uninstall calm-statusline@milhero`, `/plugin marketplace update milhero`, `/plugin install worth@milhero`, then `/worth:setup` once. Your settings and data stay where they are.
 
@@ -66,7 +66,7 @@ How it measures:
 - Claude Code deletes its logs after 30 days by default. The tracker condenses them into an archive (one line per session) in the background, every quarter of an hour or less often when it takes long, so nothing is lost and no system timer is needed. The status line starts that update in the terminal, the hook in the desktop app, where no status line runs.
 - Costs come from Claude Code's own cost lines, counted once per process. A process that was killed never wrote its line; what it did is still in the log, so that part is computed from its tokens, at the prices measured in your other sessions.
 - Every answer is booked on its own: on the day it was given, at what its tokens cost, to the project it worked on. A session that runs for days or touches three projects is split where the work changed, and the parts add up to exactly what Claude Code counted.
-- Which project an answer belongs to is decided over the whole session. Edited files weigh most, files read less, paths in commands least, and changing the project takes evidence. So a glance into another repository changes nothing, while real work there counts from its first answer. Worktrees count towards their main repository. Rules can split a monorepo or merge repositories, also afterwards: the archive keeps places, not verdicts.
+- Which project an answer belongs to is decided over the whole session. Edited files weigh most, files read less, paths in commands least, and changing the project takes evidence. So a glance into another repository changes nothing, while real work there counts from its first answer. Worktrees count towards their main repository. Rules can split a monorepo or merge repositories, also afterwards: the archive keeps places, not verdicts. With `"sessions": true` in a rule, everything a session started in that folder does counts for the project, for work steered from one place; a prefix like `*/lab` matches a folder of that name anywhere.
 - Test benches, clones and side folders are shown under their main project, which carries the sum. claude-worth recognises them by a clone's origin, by the folder name, by a common word together with common sessions, or, for a plain folder, by the work around it. `claude-costs --families` lists them with the reason. `"parent": "aurora"` in a rule puts a project under another one, `"parent": ""` keeps it apart.
 - The subscription fee is spread day by day from your real invoices. Days without work stay visible as unused.
 - Days after your newest invoice have no invoice yet. If `invoices.json` has plan prices (`"prices": {"Max 5x": 90, "Max 20x": 180}`, per month before tax, plus `"vat_percent": 19`), those days cost the price of the plan that was in force. A real invoice always wins; the report says how much of the fee comes from prices.
@@ -92,7 +92,44 @@ From the terminal, `claude-costs` (or `/worth:costs` inside Claude Code):
 
 Working on several machines: set `"share_ssh": "you@server"` and `"share_as": "Laptop"` in `config.json` on the other machine. Each background update there then writes its work per project into `other-machines.json` on the server over ssh (key login, no prompt), replacing only its own entries. `claude-costs --collect` does it at once and says whether it worked.
 
-Files, all in `~/.claude/claude-statusline/`: `cost-rules.json` (rules), `invoices.json` (invoices, optional plan prices), `plan-history.json` (plan changes noted by the status line), `other-machines.json` (work done on other machines), `project-families.json` (parts and their main projects), `sessions/` (where the status line stands in each running session), `cost-summary.json` (the result, for anything else that wants to read it).
+Files, all in `~/.claude/claude-statusline/`: `cost-rules.json` (rules), `invoices.json` (invoices, optional plan prices), `plan-history.json` (plan changes noted by the status line), `other-machines.json` (work done on other machines), `project-families.json` (parts and their main projects), `sessions/` (where the status line stands in each running session), `desktop.json` (the app's last limits), `wakes/` (booked times), `live.json` (see above), `cost-summary.json` (the result, for anything else that wants to read it).
+
+## In the desktop app
+
+The app draws no status line. The plugin puts one quiet line above the prompt instead: plan, limits with their reset, and what today's work is worth. **Details** (or `/worth`) opens a pane with the limits, today's cost per project and the switch described below. It refreshes once a minute, writes nothing into the conversation and costs no tokens.
+
+Plan and limits are those of the app's own login, which may be another one than the terminal's. They come from the app itself.
+
+### Going on after a limit
+
+Off by default. With `"keep_going": true`, or the switch in the pane:
+
+- The computer does not fall asleep while a session is at work. The screen may still go dark.
+- A session that ran into a full limit goes on by itself about a minute after the reset. The prompt it gets is marked as coming from claude-worth. Writing a prompt yourself before that cancels it.
+
+A time can also be booked by hand, whatever the setting:
+
+| Command | Effect |
+| --- | --- |
+| `/worth wake 3 min`, `/worth wake 07:05` | This session goes on then |
+| `/worth wake reset` | It goes on after the next reset of the fullest limit |
+| `/worth wake off` | Nothing is booked any more |
+| `/worth continue on`, `/worth continue off` | The switch |
+
+How it stays awake: one small background process asks the system for it and ends by itself when nothing is left to wait for. No admin rights, no system timer, nothing to clean up. On Windows it also sets a timer that wakes a computer you sent to sleep by hand, if your power plan allows wake timers. A sleeping Mac cannot be woken without root, so it is kept awake until the booked time; closing the lid still sends it to sleep, and the session then goes on when you open it. On battery only work in progress keeps the computer awake, waiting does not. The session has to stay open in the app.
+
+### live.json
+
+For dashboards and other programs, `~/.claude/claude-statusline/live.json` is rewritten about once a minute while a session with the plugin is open, in one step, so a reader never sees half a file:
+
+```json
+{"updated_at": "2026-12-29T15:10:00Z", "plan": "Ultra",
+ "windows": [{"id": "week_all", "label": "Week", "used_percent": 8, "resets_at": "2026-12-30T06:00:00Z"}],
+ "today": {"api_usd": 41.2, "projects": [{"name": "aurora", "api_usd": 30.1}]},
+ "agents_running": 3}
+```
+
+`id` is `week_all`, `week_fable` or `five_hour`. Every field may be missing: what is not known is left out, never shown as zero. `agents_running` counts sessions at work and their subagents on this machine.
 
 ## How it looks
 
@@ -135,6 +172,7 @@ Model and effort share one colour: Haiku green, Sonnet blue, Opus teal, Fable ma
 | `show.project` | `false` | Value of the project being worked on (needs the cost tracker). It follows the work within a session and grows with it |
 | `cache_seconds` | `300` | How often the account lookup refreshes |
 | `live_lookup` | `true` | Turn off to make no network request at all |
+| `keep_going` | `false` | Keep the computer awake while sessions work, and go on after a limit resets (see above) |
 | `xhigh_as_ultracode` | `false` | Label `xhigh` as `ultracode` (cannot be measured, see below) |
 | `project_roots` | `[]` | Folders whose subfolders are projects even without git |
 | `git_author_emails` | `[]` | Your commit addresses, if git's `user.email` does not cover them all |
@@ -162,6 +200,7 @@ With a custom status line, Claude Code hides part of its own keyboard hints, suc
 
 ```bash
 python3 -m unittest discover -s tests -t .
+claude plugin test .          # the line and the pane of the desktop app
 ```
 
 No packages, no network. CI runs on Linux, macOS and Windows with Python 3.9 and 3.12. The images in this README are rendered from the code with `tools/render_images.py`.
