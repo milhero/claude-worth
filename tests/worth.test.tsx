@@ -48,12 +48,16 @@ const DRAWN = {
 /** The engine beneath the mod; Python answers by `reply`. */
 function world(on: On, reply: (question: Record<string, unknown>) => object | null) {
   const asked: Record<string, unknown>[] = []
+  const folders: unknown[] = []
   const submitted: string[] = []
   const clock = mock.clock(on, { now: 1_000_000 })
   mock.env(on, { HOME: '/home/ada' })
   on('fs.read', () => ({ value: '{"python": "/opt/python"}' }) as never)
   on('process.run', ($, e) => {
-    const question = JSON.parse(String((e as { init?: { stdin?: string } }).init?.stdin ?? (e as { stdin?: string }).stdin))
+    const { init, ...flat } = e as { init?: { stdin?: string; cwd?: string } }
+    const run = init ?? (flat as { stdin?: string; cwd?: string })
+    folders.push(run.cwd)
+    const question = JSON.parse(String(run.stdin))
     asked.push(question)
     const answer = reply(question)
 
@@ -83,7 +87,7 @@ function world(on: On, reply: (question: Record<string, unknown>) => object | nu
     return { text: e.text } as never
   })
 
-  return { asked, submitted, clock }
+  return { asked, folders, submitted, clock }
 }
 
 const START = { cwd: '/work', surface: 'desktop', isInteractive: true } as const
@@ -107,6 +111,14 @@ test('one quiet line in the app, none in the terminal', async ($, on) => {
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
   expect(await ui.find({ type: 'Text', text: /Ultra/ })).toBeUndefined()
   await ui.unmount()
+})
+
+test('Python never starts in the folder of the project', async ($, on) => {
+  const { clock, folders } = world(on, () => DRAWN)
+  await $.session.start(START)
+  await clock.advance(1_500)
+  expect(folders.length > 0).toBe(true)
+  expect(folders.every(one => typeof one === 'string' && one !== '' && one !== '/work')).toBe(true)
 })
 
 test('without Python nothing is drawn and nothing breaks', async ($, on) => {

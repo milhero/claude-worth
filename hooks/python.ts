@@ -35,6 +35,9 @@ export async function askWorth(
       const { exitCode, stdout } = await $.process.run(
         [...python, `${$.plugin.root}/statusline.py`, '--live'],
         {
+          // Never the project's folder: Windows looks for a bare name there
+          // first, and a foreign project could hold a python.exe of its own.
+          cwd: $.plugin.root,
           stdin: JSON.stringify(question),
           timeoutMs: 20_000,
           env: { PYTHONUTF8: '1', PYTHONDONTWRITEBYTECODE: '1' },
