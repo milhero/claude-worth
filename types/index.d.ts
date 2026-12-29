@@ -10,6 +10,9 @@ export type Gauge = {
   pace_text: string
 }
 
+/** What the line can show besides the plan. */
+export type Part = 'limits' | 'project' | 'today' | 'context'
+
 export type View = {
   plan: string | null
   gauges: Gauge[]
@@ -18,6 +21,10 @@ export type View = {
     total: string
     projects: { name: string; usd: string; share: number }[]
   } | null
+  /** The project worked on: rounded for the line, and to the cent for the pane. */
+  project: { name: string; label: string; usd: string; total: string } | null
+  context: { label: string; percent: number; level: Gauge['level'] } | null
+  show: Record<Part, boolean>
   agents: string
   wake: { at: number; text: string; isLimit: boolean } | null
   keep_going: boolean

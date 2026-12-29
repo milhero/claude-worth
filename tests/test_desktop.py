@@ -289,6 +289,58 @@ class TestGoingOn(Desk):
         gauge = self.ask(usage=CARD)["gauges"][0]
         self.assertEqual(gauge["pace_text"], "even pace: {} %".format(gauge["pace"]))
 
+    def test_the_line_shows_what_the_settings_say(self):
+        self.assertEqual(self.ask()["show"],
+                         {"limits": True, "project": True, "today": True, "context": False})
+        said = self.ask(ask="show", args="context on")
+        self.assertTrue(said["show"]["context"])
+        self.assertEqual(said["say"], "Now in the line: Context of this session.")
+        said = self.ask(ask="show", args="project")
+        self.assertFalse(said["show"]["project"])
+        self.assertIn("No longer", said["say"])
+        for args in ("", "everything on", "desktop.today off"):
+            said = self.ask(ask="show", args=args)
+            self.assertIn("/worth show limits", said["say"], args)
+        self.assertEqual(said["show"],
+                         {"limits": True, "project": False, "today": True, "context": True})
+
+    def test_a_switch_of_the_line_leaves_the_other_settings_alone(self):
+        path = config.default_path()
+        held = {"show": {"project": False}, "keep_going": True, "mine": 1,
+                "desktop": {"today": False}}
+        path.write_text(json.dumps(held), encoding="utf-8")
+        self.ask(ask="show", args="limits off")
+        held["desktop"]["limits"] = False
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8")), held)
+        # What is no object is replaced instead of stopping the switch.
+        path.write_text('{"desktop": 3}', encoding="utf-8")
+        self.assertTrue(self.ask(ask="show", args="context on")["show"]["context"])
+
+    def test_the_project_has_the_amount_of_the_status_line(self):
+        repo = self.repo("code", "aurora")
+        self.summary(projects=[{"name": "aurora", "api_usd": 512.4}], sessions={})
+        drawn = self.ask(cwd=str(repo), project_dir=str(repo), cost=2.0)
+        self.assertEqual(drawn["project"], {"name": "aurora", "label": "aurora, all in all",
+                                            "usd": "$514", "total": "$514.40"})
+        self.assertEqual(self.ask(cwd=str(repo), project_dir=str(repo), cost=3.5)
+                         ["project"]["total"], "$515.90")
+        entry = project_costs.running("aurora", "s", 3.5)
+        self.assertAlmostEqual(entry["usd"], 515.9)
+
+    def test_an_unknown_value_is_no_zero(self):
+        repo = str(self.repo("code", "aurora"))
+        self.assertIsNone(self.ask(cwd=repo, project_dir=repo, cost=2.0)["project"])
+        self.summary()
+        self.assertIsNone(self.ask(cwd=repo, project_dir=repo, cost=0)["project"])
+        # Below ten the cents count.
+        self.assertEqual(self.ask(cwd=repo, project_dir=repo, cost=2.0)["project"]["usd"], "$2.00")
+
+    def test_the_context_is_drawn_with_its_level(self):
+        self.assertIsNone(self.ask()["context"])
+        self.assertEqual(self.ask(context=56)["context"],
+                         {"label": "Context", "percent": 56, "level": "warn"})
+        self.assertEqual(self.ask(context=104.2)["context"]["percent"], 100)
+
     def test_hours_that_make_no_sense_do_no_harm(self):
         for held, hours in ((1.5, 1.5), (99, 24), (-1, 0), ("4", 0), (True, 0), (None, 0)):
             self.assertEqual(desktop.warm_hours({"keep_warm": True, "keep_warm_hours": held}), hours)

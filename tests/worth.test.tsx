@@ -2,6 +2,7 @@
 // Run with: claude plugin test .
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
+import type { TestBody } from 'claude-code/testing'
 
 import { begun, isDue } from '../hooks/warm'
 
@@ -40,6 +41,9 @@ const DRAWN = {
     { id: 'weekly_scoped:Fable', label: 'Fable', percent: 84, level: 'crit', reset: '', pace: null, pace_text: '' },
   ],
   today: { label: 'heute', total: '41 $', projects: [{ name: 'aurora', usd: '41,00 $', share: 100 }] },
+  project: { name: 'aurora', label: 'aurora, insgesamt', usd: '512 $', total: '512,40 $' },
+  context: { label: 'Kontext', percent: 56, level: 'warn' },
+  show: { limits: true, project: true, today: true, context: false },
   agents: '3 Agenten arbeiten',
   wake: null as null | { at: number; text: string; isLimit: boolean },
   keep_going: false,
@@ -52,6 +56,8 @@ const DRAWN = {
     cancel: 'Abbrechen',
     warm_on: 'An.',
     warmed: 'Zuletzt um',
+    show: 'Einblenden',
+    hide: 'Ausblenden',
   },
 }
 
@@ -64,6 +70,7 @@ function world(on: On, reply: (question: Record<string, unknown>) => object | nu
   const folders: unknown[] = []
   const submitted: string[] = []
   const clock = mock.clock(on, { now: START_AT })
+  const usages: unknown[] = []
   // The conversation was cached when the session began, for an hour.
   const cache = {
     now: { isWarm: true, ttl: '1h', expiresAt: START_AT + HOUR, recacheTokens: 200_000 } as object | undefined,
@@ -95,7 +102,14 @@ function world(on: On, reply: (question: Record<string, unknown>) => object | nu
   on('session.cwd', () => ({ value: '/work' }) as never)
   on('session.root', () => ({ value: '/work' }) as never)
   on('session.info', () => ({ value: { transcriptPath: '/t.jsonl' } }) as never)
-  on('session.usage', () => ({ value: { rateLimits: [], cost: { usd: 2.5 }, promptCache: cache.now } }) as never)
+  on('session.usage', ($, e) => {
+    const isBroken = JSON.stringify(e).includes('summary')
+    usages.push(isBroken)
+    // Of the model's window it is less than of the one the app compacts at.
+    const context = { window: 1_000_000, tokens: 224_000, percent: 22, ...(isBroken ? { breakdown: { percentage: 56 } } : {}) }
+
+    return { value: { context, rateLimits: [], cost: { usd: 2.5 }, promptCache: cache.now } } as never
+  })
   on('session.model', () => ({ value: cache.model }) as never)
   on('model.fork', () => {
     cache.asked.push(clock.now())
@@ -113,7 +127,7 @@ function world(on: On, reply: (question: Record<string, unknown>) => object | nu
     return { text: e.text } as never
   })
 
-  return { asked, cache, folders, submitted, clock }
+  return { asked, cache, folders, submitted, usages, clock }
 }
 
 const START = { cwd: '/work', surface: 'desktop', isInteractive: true } as const
@@ -137,6 +151,89 @@ test('one quiet line in the app, none in the terminal', async ($, on) => {
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
   expect(await ui.find({ type: 'Text', text: /Ultra/ })).toBeUndefined()
   await ui.unmount()
+})
+
+const line = async ($: Parameters<TestBody>[0], columns: number) => {
+  const ui = await $.ui.mount({
+    ...BAND, props: { ...BAND.props, bodyColumns: columns }, surface: 'desktop',
+  })
+  const has = async (text: RegExp) => (await ui.find({ type: 'Text', text })) !== undefined
+  const seen = {
+    plan: await has(/^Ultra$/),
+    limits: await has(/^Woche$/),
+    project: await has(/^aurora 512 \$$/),
+    today: await has(/^41 \$ heute$/),
+    context: await has(/^Kontext$/),
+    reset: await has(/^neu morgen/),
+    details: (await ui.find({ key: 'details' })) !== undefined,
+  }
+  await ui.unmount()
+
+  return Object.entries(seen).filter(([, isSeen]) => isSeen).map(([name]) => name)
+}
+
+test('the line shows what is switched on', async ($, on) => {
+  let show = DRAWN.show
+  const { clock } = world(on, () => ({ ...DRAWN, show }))
+  await $.session.start(START)
+  await clock.advance(1_500)
+  expect(await line($, 140)).toEqual(['plan', 'limits', 'project', 'today', 'reset', 'details'])
+
+  show = { limits: false, project: false, today: false, context: true }
+  await clock.advance(60_000)
+  expect(await line($, 140)).toEqual(['plan', 'context', 'details'])
+})
+
+test('with less room the line leaves out what matters least', async ($, on) => {
+  const { clock } = world(on, () => ({ ...DRAWN, show: { ...DRAWN.show, context: true } }))
+  await $.session.start(START)
+  await clock.advance(1_500)
+  const all = ['plan', 'limits', 'project', 'today', 'context', 'reset', 'details']
+  const without = (...names: string[]) => all.filter(one => !names.includes(one))
+  expect(await line($, 140)).toEqual(all)
+  expect(await line($, 90)).toEqual(without('reset'))
+  expect(await line($, 75)).toEqual(without('reset', 'context'))
+  expect(await line($, 60)).toEqual(without('reset', 'context', 'today'))
+  expect(await line($, 40)).toEqual(['plan', 'limits', 'details'])
+})
+
+test('the pane has a switch for each part, and quick clicks are asked in turn', async ($, on) => {
+  const show: Record<string, boolean> = { ...DRAWN.show }
+  const { clock, asked } = world(on, q => {
+    if (q.ask === 'show') {
+      const [part = '', word] = String(q.args).split(' ')
+      show[part] = word === 'on'
+    }
+
+    return { ...DRAWN, show: { ...show } }
+  })
+  await $.session.start(START)
+  await clock.advance(1_500)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /aurora, insgesamt/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /512,40 \$/ })).toBeDefined()
+  expect((await ui.find({ key: 'show-context' }))?.text).toBe('Einblenden')
+  await Promise.all([ui.press({ key: 'show-context' }), ui.press({ key: 'show-today' })])
+  await clock.advance(1_000)
+  expect(asked.filter(q => q.ask === 'show').map(q => q.args).sort()).toEqual(['context on', 'today off'])
+  expect((await ui.find({ key: 'show-context' }))?.text).toBe('Ausblenden')
+  expect((await ui.find({ key: 'show-today' }))?.text).toBe('Einblenden')
+  await ui.unmount()
+})
+
+test('the context is measured as the app does, and only while it is shown', async ($, on) => {
+  const { clock, asked, usages } = world(on, () => DRAWN)
+  await $.session.start(START)
+  await clock.advance(1_500)
+  expect(asked[0]?.context).toBe(56)
+  usages.length = 0
+  await clock.advance(60_000)
+  expect(usages.length > 0).toBe(true)
+  expect(usages.includes(true)).toBe(false)
+  await $.command.run({ command: 'worth', args: 'show context on' } as never)
+  expect(asked.at(-1)?.ask).toBe('show')
+  expect(asked.at(-1)?.args).toBe('context on')
+  expect(asked.at(-1)?.context).toBe(56)
 })
 
 test('Python never starts in the folder of the project', async ($, on) => {

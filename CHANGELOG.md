@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.0
+
+- The line in the desktop app names the project being worked on and what it is worth so far, the same amount as in the status line of the terminal. The pane has it to the cent.
+- What the line shows can be chosen in the pane or with `/worth show`: limits, project, today's work and, off by default, the context of the session.
+- When the line gets narrow it drops side details one by one: first the reset, then the bars, the context, today's work and the project. Plan and limits stay.
+- The line is up to date as soon as a turn ends, not up to a minute later.
+
 ## 1.4.0
 
 - The pane of the desktop app shows for each limit where even use would be by now, as a mark on the bar and as a number. Whoever is below it has room left, whoever is above it uses the window up early.

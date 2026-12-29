@@ -96,9 +96,20 @@ Files, all in `~/.claude/claude-statusline/`: `cost-rules.json` (rules), `invoic
 
 ## In the desktop app
 
-The app draws no status line. The plugin puts one quiet line above the prompt instead: plan, limits with their reset, and what today's work is worth. **Details** (or `/worth`) opens a pane with the limits, today's cost per project and the two switches described below. A fine mark on each limit's bar shows where even use of the week or the five hours would be by now: a bar that ends before it leaves room, one that has passed it runs ahead. It refreshes once a minute, writes nothing into the conversation and costs no tokens.
+The app draws no status line. The plugin puts one quiet line above the prompt instead: plan, limits with their reset, the value of the project being worked on, as in the status line, and what today's work is worth. **Details** (or `/worth`) opens a pane with the limits, today's cost per project and the switches. What the line shows is up to you, see below; when it gets narrow, side details go first. A fine mark on each limit's bar shows where even use of the week or the five hours would be by now: a bar that ends before it leaves room, one that has passed it runs ahead. It refreshes once a minute, writes nothing into the conversation and costs no tokens.
 
 Plan and limits are those of the app's own login, which may be another one than the terminal's. They come from the app itself.
+
+### What the line shows
+
+Each part can be hidden and shown in the pane, or with a command. It holds for all sessions on the computer; the status line of the terminal has its own settings.
+
+| Part | Default | Command |
+| --- | --- | --- |
+| Limits and their reset | on | `/worth show limits off` |
+| The project being worked on and its value so far (needs the cost tracker) | on | `/worth show project off` |
+| Today's work, all projects together | on | `/worth show today off` |
+| Context of the session, measured as the app does | off, the app shows it itself | `/worth show context on` |
 
 ### Going on after a limit
 
@@ -182,6 +193,8 @@ Model and effort share one colour: Haiku green, Sonnet blue, Opus teal, Fable ma
 | `show.plan`, `show.model`, `show.effort`, `show.directory`, `show.git_branch` | `true` | Identity and place |
 | `show.cost` | `false` | List price of the running session |
 | `show.project` | `false` | Value of the project being worked on (needs the cost tracker). It follows the work within a session and grows with it |
+| `desktop.limits`, `desktop.project`, `desktop.today` | `true` | What the line in the desktop app shows (see above) |
+| `desktop.context` | `false` | The context there too |
 | `cache_seconds` | `300` | How often the account lookup refreshes |
 | `live_lookup` | `true` | Turn off to make no network request at all |
 | `keep_going` | `false` | Keep the computer awake while sessions work, and go on after a limit resets (see above) |

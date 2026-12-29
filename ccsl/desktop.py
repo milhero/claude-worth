@@ -3,11 +3,12 @@
 The mod (hooks/register.tsx) draws and nothing else. It hands over what only
 the session knows, as JSON on stdin, and gets back finished words:
 
-    in:  {"session", "cwd", "project_dir", "transcript", "cost", "agents",
+    in:  {"session", "cwd", "project_dir", "transcript", "cost", "agents", "context",
           "usage": <the app's usage card>, "rate_limits": [...],
-          "ask": "" | "take" | "wake" | "limit" | "keep_going" | "keep_warm",
+          "ask": "" | "take" | "wake" | "limit" | "show" | "keep_going" | "keep_warm",
           "args": "3 min"}
-    out: {"plan", "gauges", "today", "agents", "wake", "keep_going", "keep_warm", "words",
+    out: {"plan", "gauges", "project", "today", "context", "agents", "wake", "show",
+          "keep_going", "keep_warm", "words",
           "say": <answer to a command>, "go_on": <prompt whose time has come>}
 
 Everything here runs in a short-lived process and never touches the network;
@@ -32,6 +33,19 @@ i18n.add({
     "dt_pace": ("even pace: {n} %", "gleichmäßig wären {n} %"),
     "dt_no_today": ("Not added up yet today.", "Heute noch nicht zusammengezählt."),
     "dt_no_limits": ("The app reports no limits yet.", "Die App meldet noch keine Limits."),
+    "dt_total": ("{name}, all in all", "{name}, insgesamt"),
+    "dt_line": ("In the line above the prompt", "In der Zeile über dem Eingabefeld"),
+    "dt_show_limits": ("Limits", "Limits"),
+    "dt_show_project": ("This project, all in all", "Dieses Projekt, insgesamt"),
+    "dt_show_today": ("Today, all projects", "Heute, alle Projekte"),
+    "dt_show_context": ("Context of this session", "Kontext dieser Sitzung"),
+    "dt_show": ("Show", "Einblenden"),
+    "dt_hide": ("Hide", "Ausblenden"),
+    "dt_shown": ("Now in the line: {what}.", "Jetzt in der Zeile: {what}."),
+    "dt_hidden": ("No longer in the line: {what}.", "Nicht mehr in der Zeile: {what}."),
+    "dt_show_help": ("Say what: /worth show limits, project, today or context, with on or off.",
+                     "Sag, was: /worth show limits, project, today oder context, dazu on "
+                     "oder off."),
     "dt_going": ("Go on by itself", "Von selbst weiterarbeiten"),
     "dt_going_on": ("On: the computer stays awake while sessions work, and after a limit they "
                     "go on once it resets.",
@@ -74,6 +88,8 @@ ON = ("on", "an", "ein")
 # How long the windows run, in seconds. Claude names only their end.
 LENGTH = {"session": 5 * 3600, "weekly_all": 7 * 86400, "weekly_scoped": 7 * 86400}
 SWITCHES = {"keep_going": "dt_going", "keep_warm": "dt_warm"}
+# What the line can show, besides the plan.
+LINE = tuple(config.DEFAULTS["desktop"])
 
 
 def _when(at, lang):
@@ -82,7 +98,10 @@ def _when(at, lang):
 
 
 def switch(name, on, env=None):
-    """Change this one setting and leave the rest of the file as it is."""
+    """Change this one setting and leave the rest of the file as it is.
+
+    "desktop.today" is the key "today" within "desktop".
+    """
     path = config.default_path(env)
     try:
         held = json.loads(path.read_text(encoding="utf-8-sig"))
@@ -90,7 +109,13 @@ def switch(name, on, env=None):
         held = {}
     if not isinstance(held, dict):
         raise ValueError("config.json is no object")
-    held[name] = bool(on)
+    *outer, name = name.split(".")
+    place = held
+    for key in outer:
+        if not isinstance(place.get(key), dict):
+            place[key] = {}
+        place = place[key]
+    place[name] = bool(on)
     paths.write_atomic(path, json.dumps(held, indent=2, ensure_ascii=False) + "\n")
 
 
@@ -133,6 +158,11 @@ def _spread(session):
     return zlib.crc32(str(session).encode("utf-8"))
 
 
+def _wanted(word, held):
+    """What a switch is to become: as said, else the other way round."""
+    return word in ON if word in ON + OFF else not held
+
+
 def ask(what, args, session, windows, lang, env=None):
     """Carry out a command. {"say": ...} for the person, {"go_on": ...} for Claude."""
     args = str(args or "").strip().lower()
@@ -140,10 +170,18 @@ def ask(what, args, session, windows, lang, env=None):
         found = awake.take(session, env=env)
         return {"go_on": found["text"]} if found else {}
     if what in SWITCHES:
-        on = args in ON if args in ON + OFF else not config.load(env=env).get(what)
+        on = _wanted(args, config.load(env=env).get(what))
         switch(what, on, env)
         hours = "{:g}".format(warm_hours(config.load(env=env)))
         return {"say": i18n.t(SWITCHES[what] + ("_on" if on else "_off"), lang, n=hours)}
+    if what == "show":
+        part, _, word = args.partition(" ")
+        if part not in LINE:
+            return {"say": i18n.t("dt_show_help", lang)}
+        on = _wanted(word.strip(), config.load(env=env)["desktop"][part])
+        switch("desktop." + part, on, env)
+        return {"say": i18n.t("dt_shown" if on else "dt_hidden", lang,
+                              what=i18n.t("dt_show_" + part, lang))}
     if what == "limit":
         # Only a full window is a reason to wait. Other refusals are not ours.
         at = awake.after_reset(windows, spread=_spread(session))
@@ -172,12 +210,34 @@ def ask(what, args, session, windows, lang, env=None):
 
 
 def _note_cost(data, cfg, env):
-    """Which project the session is on, and what it spent since the summary."""
+    """Note what the session spent; the entry of the project it is on.
+
+    The entry is that of the status line, so both name the same amount.
+    """
     ctx = session_project.context_for_statusline(cfg, env)
     name = session_project.determine(data.get("session"), data.get("cwd"),
                                      data.get("project_dir"), ctx,
                                      transcript=data.get("transcript"))
     live.count(data.get("session"), name, data.get("cost"), env)
+    return project_costs.running(name, data.get("session"), data.get("cost"))
+
+
+def _project(entry, lang):
+    """The running project in words, or None while its value is not known."""
+    usd = (entry or {}).get("usd")
+    if usd is None or usd < 0.005:
+        return None
+    return {"name": entry["name"], "label": i18n.t("dt_total", lang, name=entry["name"]),
+            "usd": i18n.money(usd, "USD", lang, decimals=0 if usd >= 10 else 2),
+            "total": i18n.money(usd, "USD", lang)}
+
+
+def _context(percent, limits, lang):
+    percent = sources._number(percent)
+    if percent is None:
+        return None
+    return {"label": i18n.t("context", lang), "percent": max(0, min(100, round(percent))),
+            "level": draw.level(percent, limits["warn"], limits["critical"])}
 
 
 def drawing(state, windows, session, cfg, env=None):
@@ -199,6 +259,9 @@ def drawing(state, windows, session, cfg, env=None):
             "reset": i18n.t("dt_resets", lang, when=when) if when else ""})
     result = {"plan": state.get("plan"), "gauges": gauges,
               "keep_going": bool(cfg.get("keep_going")), "keep_warm": warm_hours(cfg),
+              "show": {part: bool(cfg["desktop"][part]) for part in LINE},
+              "project": _project(state.get("project"), lang),
+              "context": _context(state.get("context"), limits, lang),
               "today": None, "agents": "", "wake": None, "card_age": None}
     age = cache.age(live.reading_path(env))
     if age is not None and cache.belongs(live.reading_path(env), account.hosted(env)):
@@ -224,30 +287,31 @@ def drawing(state, windows, session, cfg, env=None):
     hours = "{:g}".format(warm_hours(cfg))
     result["words"] = {name: i18n.t("dt_" + name, lang, n=hours) for name in (
         "details", "title", "limits", "spent", "no_today", "no_limits", "going", "going_on",
-        "going_off", "warm", "warm_on", "warm_off", "warmed", "turn_on", "turn_off", "cancel")}
+        "going_off", "warm", "warm_on", "warm_off", "warmed", "turn_on", "turn_off", "cancel",
+        "line", "show", "hide", *("show_" + part for part in LINE))}
     return result
 
 
 def answer(data, cfg, env=None, spawn_awake=None, spawn_refresh=None):
     """One call of the mod. A part that fails leaves the others alone."""
-    session, lang = data.get("session"), cfg["_lang"]
+    session, lang, project = data.get("session"), cfg["_lang"], None
     try:
         live.remember(data.get("usage"), env)
         live.report_agents(session, data.get("agents"), env)
     except Exception:
         pass
     try:
-        _note_cost(data, cfg, env)
+        project = _note_cost(data, cfg, env)
     except Exception:
         pass
     known = _windows(data, env)
     said = ask(data.get("ask"), data.get("args"), session, known["windows"], lang, env)
-    if data.get("ask") in SWITCHES:
-        name = data["ask"]
-        cfg = dict(cfg, **{name: bool(config.load(env=env).get(name))})
+    if data.get("ask") == "show" or data.get("ask") in SWITCHES:
+        fresh = config.load(env=env)
+        cfg = dict(cfg, **{name: fresh[name] for name in (*SWITCHES, "desktop")})
     state = live.write(env, lang)
-    result = dict(drawing(dict(state, plan=known["plan"]), known["windows"], session, cfg, env),
-                  **said)
+    more = {"plan": known["plan"], "project": project, "context": data.get("context")}
+    result = dict(drawing(dict(state, **more), known["windows"], session, cfg, env), **said)
     try:
         if awake.all_booked(env=env) or (cfg.get("keep_going") and processes.busy_sessions(env)):
             (spawn_awake or awake.spawn)()
@@ -255,8 +319,10 @@ def answer(data, cfg, env=None, spawn_awake=None, spawn_refresh=None):
         lookup = cfg.get("live_lookup") and account.token_fits(env) and (
             refresh.due(cache.default_path(env), cfg.get("cache_seconds", 300), who)
             or refresh.plan_due(cache.plan_path(env), who))
-        # After midnight the summary knows nothing of the new day yet.
+        # After midnight the summary knows nothing of the new day yet, and a new
+        # project should not have to wait for its turn.
         soon = "today" not in state and project_costs.summary_path(env).exists()
+        soon = soon or bool((project or {}).get("new") and data.get("cost"))
         if lookup or (cfg.get("cost_tracking") and refresh.collect_due(env, soon=soon)):
             (spawn_refresh or refresh.spawn)(soon=soon)
     except Exception:

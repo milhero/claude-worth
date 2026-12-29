@@ -5,7 +5,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Gauge, View } from '../types'
+import type { Gauge, Part, View } from '../types'
 import { askWorth } from './python'
 import type { Answer } from './python'
 import { begun, keepWarm } from './warm'
@@ -17,7 +17,7 @@ const EVERY = 60_000
 // open sessions share one reading.
 const CARD_AFTER = 180
 
-const view = atom({ plugin: 'worth', key: 'view' } as const, null, { shape: 'view-3' })
+const view = atom({ plugin: 'worth', key: 'view' } as const, null, { shape: 'view-4' })
 // When the cache was last kept warm, as a time of day.
 const warmed = atom({ plugin: 'worth', key: 'warmed' } as const, '', { shape: 'warmed-1' })
 
@@ -29,9 +29,14 @@ const LEVEL: Record<Gauge['level'], string> = {
   crit: '#b85c4a',
 }
 
+const PARTS: Part[] = ['limits', 'project', 'today', 'context']
+// A longer project name is cut in the line; the pane has all of it.
+const NAME = 24
+
 let isAsking = false
 let isWarming = false
 let pause = begun(0, '')
+let queue: Promise<unknown> = Promise.resolve()
 
 async function card($: EngineInterface): Promise<unknown> {
   try {
@@ -43,19 +48,30 @@ async function card($: EngineInterface): Promise<unknown> {
   }
 }
 
-async function ask(
+/** One question after the other, so two quick clicks do not undo each other. */
+function ask($: EngineInterface, more: Record<string, unknown> = {}): Promise<Answer | null> {
+  const mine = queue.then(() => askNow($, more))
+  queue = mine.catch(() => {})
+
+  return mine
+}
+
+async function askNow(
   $: EngineInterface,
-  more: Record<string, unknown> = {},
+  more: Record<string, unknown>,
 ): Promise<Answer | null> {
+  const before = await read($, view)
+  // The app measures the context against the window it compacts at, which only
+  // the breakdown knows. It is estimated here, without a request, if shown.
+  const hasContext = more.ask === 'show' || (before?.show.context ?? true)
   const [session, cwd, root, info, usage, agents] = await Promise.all([
     $.session.id(),
     $.session.cwd(),
     $.session.root(),
     $.session.info(),
-    $.session.usage(),
+    $.session.usage(hasContext ? { breakdown: 'summary' } : undefined),
     $.agent.list(),
   ])
-  const before = await read($, view)
   const isStale = more.ask === 'limit' || (before?.card_age ?? CARD_AFTER) >= CARD_AFTER
   const answer = await askWorth($, {
     session,
@@ -63,6 +79,7 @@ async function ask(
     project_dir: root,
     transcript: info.transcriptPath,
     cost: usage.cost?.usd,
+    context: usage.context?.breakdown?.percentage ?? usage.context?.percent,
     rate_limits: usage.rateLimits,
     agents: agents.filter(one => one.status === 'running').length,
     usage: isStale ? await card($) : null,
@@ -129,7 +146,7 @@ export const register: Register = on => {
     await $.command.register({
       name: 'worth',
       description: 'Limits, today’s cost per project, and going on at a set time',
-      argumentHint: '[wake 3 min | wake 07:05 | wake reset | wake off | continue on|off | warm on|off]',
+      argumentHint: '[wake 3 min | wake 07:05 | wake reset | wake off | continue on|off | warm on|off | show project on|off]',
       immediate: true,
     })
     await beginPause($)
@@ -158,6 +175,7 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     void beginPause($).catch(() => {})
+    void tick($) // what this turn cost shows at once
 
     return next(e)
   })
@@ -182,7 +200,7 @@ export const register: Register = on => {
 
   on('command.run', { command: 'worth' }, async ($, e) => {
     const [what = '', ...rest] = e.args.trim().split(/\s+/)
-    const does = { wake: 'wake', continue: 'keep_going', warm: 'keep_warm' }[what]
+    const does = { wake: 'wake', continue: 'keep_going', warm: 'keep_warm', show: 'show' }[what]
     if (does) {
       const answer = await ask($, { ask: does, args: rest.join(' ') })
 
@@ -201,11 +219,50 @@ export const register: Register = on => {
       return next(e)
     }
     const { Box, Button, Text } = $.ui.resolve(e)
-    const columns = e.props.bodyColumns
-    const resets = new Set(now.gauges.map(one => one.reset).filter(Boolean))
-    const fullest = [...now.gauges].sort((a, b) => b.percent - a.percent)[0]
+    const gauges = now.show.limits ? now.gauges : []
+    const resets = new Set(gauges.map(one => one.reset).filter(Boolean))
+    const fullest = [...gauges].sort((a, b) => b.percent - a.percent)[0]
     // One reset time is enough: the common one, or that of the fullest window.
-    const reset = resets.size === 1 ? [...resets][0] : fullest?.reset
+    const reset = (resets.size === 1 ? [...resets][0] : fullest?.reset) ?? ''
+    const details = now.words.details ?? 'Details'
+    const name = now.project?.name ?? ''
+    const short = name.length > NAME ? `${name.slice(0, NAME - 1)}…` : name
+    const project = now.show.project && now.project ? `${short} ${now.project.usd}` : ''
+    const today = now.show.today && now.today ? `${now.today.total} ${now.today.label}` : ''
+    const context = now.show.context ? now.context : null
+
+    // Plan, limits and the button always stand. The rest comes in this order
+    // for as long as there is room; a gap is two columns wide.
+    const wide = (text: string) => (text ? text.length + 2 : 0)
+    let room = e.props.bodyColumns - wide(now.plan ?? '') - wide(details)
+    room -= gauges.reduce((sum, one) => sum + wide(`${one.label} ${one.percent} %`), 0)
+    const fits = (columns: number) => {
+      const isIn = columns > 0 && columns <= room
+      room -= isIn ? columns : 0
+
+      return isIn
+    }
+    const hasWake = fits(wide(now.wake?.text ?? ''))
+    const hasProject = fits(wide(project))
+    const hasToday = fits(wide(today))
+    const hasContext = fits(context ? wide(`${context.label} ${context.percent} %`) : 0)
+    const hasBars = fits(gauges.length * 7)
+    const hasReset = fits(wide(reset))
+    const percent = (one: { label: string; percent: number; level: Gauge['level'] }) => (
+      <Box gap="xs" alignItems="center">
+        <Text size="footnote" dimColor>
+          {one.label}
+        </Text>
+        {hasBars && one !== context && (
+          <Box width={6} height={0.3} backgroundColor="promptBorder">
+            <Box width={`${one.percent}%`} height={0.3} backgroundColor={LEVEL[one.level]} />
+          </Box>
+        )}
+        <Text size="footnote" tabular {...(one.level === 'ok' ? {} : { color: LEVEL[one.level] })}>
+          {one.percent} %
+        </Text>
+      </Box>
+    )
 
     return (
       <Box gap="md" alignItems="center">
@@ -214,34 +271,26 @@ export const register: Register = on => {
             {now.plan}
           </Text>
         )}
-        {now.gauges.map(one => (
-          <Box gap="xs" alignItems="center">
-            <Text size="footnote" dimColor>
-              {one.label}
-            </Text>
-            {columns >= 80 && (
-              <Box width={6} height={0.3} backgroundColor="promptBorder">
-                <Box width={`${one.percent}%`} height={0.3} backgroundColor={LEVEL[one.level]} />
-              </Box>
-            )}
-            <Text size="footnote" tabular {...(one.level === 'ok' ? {} : { color: LEVEL[one.level] })}>
-              {one.percent} %
-            </Text>
-          </Box>
-        ))}
-        {columns >= 100 && reset && (
+        {gauges.map(percent)}
+        {hasReset && (
           <Text size="footnote" dimColor>
             {reset}
           </Text>
         )}
-        {now.today && (
+        {hasContext && context && percent(context)}
+        {hasProject && (
           <Text size="footnote" tabular>
-            {now.today.total} {now.today.label}
+            {project}
           </Text>
         )}
-        {columns >= 60 && now.wake && (
+        {hasToday && (
+          <Text size="footnote" tabular>
+            {today}
+          </Text>
+        )}
+        {hasWake && (
           <Text size="footnote" color="merged">
-            {now.wake.text}
+            {now.wake?.text}
           </Text>
         )}
         <Box flexGrow={1} />
@@ -249,7 +298,7 @@ export const register: Register = on => {
           key="details"
           plain
           dimColor
-          label={now.words.details ?? 'Details'}
+          label={details}
           onPress={() => $.ui.open({ id: PANE, title: 'Claude Worth' })}
         />
       </Box>
@@ -343,6 +392,14 @@ export const register: Register = on => {
               {bar(one.share, 'merged')}
             </Box>
           ))}
+          {now.project && (
+            <Box justifyContent="space-between" gap="md">
+              <Text wrap="truncate-end">{now.project.label}</Text>
+              <Text tabular dimColor>
+                {now.project.total}
+              </Text>
+            </Box>
+          )}
           {now.agents && <Text dimColor>{now.agents}</Text>}
         </Box>
         <Box flexDirection="column" gap="sm">
@@ -381,6 +438,19 @@ export const register: Register = on => {
             {now.keep_warm ? words.warm_on : words.warm_off}
             {now.keep_warm && last ? ` ${words.warmed} ${last}.` : ''}
           </Text>
+        </Box>
+        <Box flexDirection="column" gap="sm">
+          <Text weight="semibold">{words.line}</Text>
+          {PARTS.map(part => (
+            <Box justifyContent="space-between" alignItems="center">
+              <Text>{words[`show_${part}`]}</Text>
+              <Button
+                key={`show-${part}`}
+                label={(now.show[part] ? words.hide : words.show) ?? 'On / off'}
+                onPress={() => ask($, { ask: 'show', args: `${part} ${now.show[part] ? 'off' : 'on'}` })}
+              />
+            </Box>
+          ))}
         </Box>
       </Box>
     )

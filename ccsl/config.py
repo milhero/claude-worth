@@ -34,6 +34,8 @@ DEFAULTS = {
         "directory": True,
         "git_branch": True,
     },
+    # What the line in the desktop app shows. The app has a context display itself.
+    "desktop": {"limits": True, "project": True, "today": True, "context": False},
     "thresholds": {"warn": 50, "critical": 80},
     "plan_style": "violet",
     "gauge_style": "line",
