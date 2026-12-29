@@ -4,6 +4,7 @@
 
 - Work in the Claude desktop app is archived too. The app runs no status line, so the archive only grew when the terminal was used, and app sessions were lost after 30 days. The setup now adds a `Stop` hook that starts the background update; uninstalling removes it. Run the setup once more to get it.
 - Work on a second machine reaches the report on the first by itself. With `share_ssh` and `share_as` in `config.json`, each background update sends this machine's tokens per project and model over ssh (in the command line, so it also works from Windows); the other machine merges them into its `other-machines.json` with its own Python, replacing only entries of the same source. A file it cannot read stays as it was.
+- Days after the newest invoice can be priced from the plan instead of carrying that invoice on forever. Add `"prices"` (per month, before tax) and `"vat_percent"` to `invoices.json`; the day costs the price of the plan in force, spread over the days of its month. The plan comes from the server and its changes are noted in `plan-history.json`, so switching plans never reprices earlier months. A real invoice always wins. The balance says how much of the fee comes from prices (`subscription.from_prices`), and the self-check no longer calls an old invoice a gap when prices fill in.
 
 ## 1.1.0
 

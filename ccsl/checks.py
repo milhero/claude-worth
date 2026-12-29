@@ -40,6 +40,11 @@ i18n.add({
                         "missing? Until then its amount carries on",
                         "Letzte Abo-Rechnung vom {date} ist {days} Tage alt: fehlt eine "
                         "Rechnung? Bis dahin wird mit ihrem Betrag weitergerechnet"),
+    "chk_invoice_priced": ("Last subscription invoice from {date}, {days} days ago. Since "
+                           "then the plan price counts ({priced}), until the next invoice "
+                           "is entered",
+                           "Letzte Abo-Rechnung vom {date}, vor {days} Tagen. Seitdem gilt "
+                           "der Planpreis ({priced}), bis die nächste Rechnung eingetragen ist"),
     "chk_proc_ok": ("Every process counted once: {usd} measured",
                     "Jeder Prozess einmal gezählt: {usd} gemessen"),
     "chk_proc_bad": ("A process counted twice: sessions add up to {usd}, the processes "
@@ -135,9 +140,16 @@ def run(result, invoices=None, records=None, today=None, backfill_meta=None,
     if subs and today:
         last = max(subs)
         age = (today - last).days
-        key = "chk_invoice_ok" if age <= INVOICE_DUE_AFTER else "chk_invoice_bad"
-        findings.append(_finding(age <= INVOICE_DUE_AFTER,
-                                 i18n.t(key, lang, date=_date(last.isoformat(), lang), days=age)))
+        priced = sub.get("from_prices") or 0
+        if age > INVOICE_DUE_AFTER and priced:
+            # The plan price fills in, so this is no gap, only less exact.
+            findings.append(_finding(True, i18n.t(
+                "chk_invoice_priced", lang, date=_date(last.isoformat(), lang), days=age,
+                priced=money(priced))))
+        else:
+            key = "chk_invoice_ok" if age <= INVOICE_DUE_AFTER else "chk_invoice_bad"
+            findings.append(_finding(age <= INVOICE_DUE_AFTER, i18n.t(
+                key, lang, date=_date(last.isoformat(), lang), days=age)))
 
     # 5. No process counts twice: the measured sessions add up to exactly the
     #    highest counters of their processes.

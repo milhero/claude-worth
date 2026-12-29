@@ -61,7 +61,8 @@ def day_of(start_ms):
         return None
 
 
-def evaluate(records, ctx, invoices, start=None, end=None, backfill_days=None, rates=None):
+def evaluate(records, ctx, invoices, start=None, end=None, backfill_days=None, rates=None,
+             pricing=None):
     """The balance over the given sessions.
 
     backfill_days adds estimated daily values for the time before the
@@ -124,13 +125,15 @@ def evaluate(records, ctx, invoices, start=None, end=None, backfill_days=None, r
             estimated[name] += value
 
     sub_per_project = collections.Counter()
-    paid = unused = 0.0
+    paid = unused = from_prices = 0.0
     days = sorted(per_day)
     if days and invoices:
         current, last = days[0], days[-1]
         while current <= last:
-            fee = inv.daily_fee(current, invoices)
+            fee, priced = inv.fee_for_day(current, invoices, pricing)
             paid += fee
+            if priced:
+                from_prices += fee
             assigned, rest = inv.spread(per_day.get(current) or {}, fee)
             for name, amount in assigned.items():
                 sub_per_project[name] += amount
@@ -169,6 +172,9 @@ def evaluate(records, ctx, invoices, start=None, end=None, backfill_days=None, r
         "projects": projects,
         "subscription": {
             "paid": round(paid, 2),
+            # The part of "paid" that comes from plan prices because no
+            # invoice covers those days yet. Zero when every day has one.
+            "from_prices": round(from_prices, 2),
             "assigned": round(assigned_total, 2),
             "unused": round(unused, 2),
             # Extras are real cost but cover no span, so they stay out of the

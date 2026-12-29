@@ -66,6 +66,7 @@ How it measures:
 - Costs come from Claude Code's own cost lines, counted once per process. Sessions that were aborted before writing one are computed from their tokens.
 - A session belongs to the git repository it worked in: the working directory, edited files and paths in shell commands all count, weighted by output. Worktrees count towards their main repository. Rules can split a monorepo or merge repositories.
 - The subscription fee is spread day by day from your real invoices. Days without work stay visible as unused.
+- Days after your newest invoice have no invoice yet. If `invoices.json` has plan prices (`"prices": {"Max 5x": 90, "Max 20x": 180}`, per month before tax, plus `"vat_percent": 19`), those days cost the price of the plan that was in force. A real invoice always wins; the report says how much of the fee comes from prices.
 - The time before the archive can be estimated from your own commits in the git history. The estimate is frozen once, so later measurements do not rewrite the past.
 - A self-check verifies that the numbers add up and warns if Claude Code's log format changes.
 
@@ -87,7 +88,7 @@ From the terminal, `claude-costs` (or `/worth:costs` inside Claude Code):
 
 Working on several machines: set `"share_ssh": "you@server"` and `"share_as": "Laptop"` in `config.json` on the other machine. Each background update there then writes its work per project into `other-machines.json` on the server over ssh (key login, no prompt), replacing only its own entries. `claude-costs --collect` does it at once and says whether it worked.
 
-Files, all in `~/.claude/claude-statusline/`: `cost-rules.json` (rules), `invoices.json` (invoices), `other-machines.json` (work done on other machines), `cost-summary.json` (the result, for anything else that wants to read it).
+Files, all in `~/.claude/claude-statusline/`: `cost-rules.json` (rules), `invoices.json` (invoices, optional plan prices), `plan-history.json` (plan changes noted by the status line), `other-machines.json` (work done on other machines), `cost-summary.json` (the result, for anything else that wants to read it).
 
 ## How it looks
 

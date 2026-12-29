@@ -15,7 +15,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import cache, locks, paths, sources
+from . import cache, locks, paths, plan_history, sources
 
 COLLECT_EVERY = 6 * 3600
 
@@ -117,6 +117,7 @@ def run_once(cache_path, token, fetch=None, timeout=10, fetch_profile=None,
                 plan = sources.reduce_profile(fetch_profile(token, timeout=timeout))
                 if plan:
                     cache.write(plan_file, {"plan": plan})
+                    plan_history.note(plan, path=Path(plan_file).with_name("plan-history.json"))
                 cache.forget_failure(plan_file)
             except Exception as error:
                 cache.remember_failure(plan_file, _wait_from(error, _previous_wait(plan_file)))

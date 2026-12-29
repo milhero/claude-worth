@@ -17,14 +17,27 @@ File format (invoices.json):
 
 "kind": "extra" marks a one-off purchase (extra usage) instead of a
 subscription invoice.
+
+Days after the newest invoice's span have no invoice yet. If the file has
+plan prices, those days are priced from the plan that was in force, so the
+balance keeps up with a plan change without typing in every invoice:
+
+    {"currency": "EUR", "vat_percent": 19,
+     "prices": {"Max 5x": 90, "Max 20x": 180},
+     "invoices": [...]}
+
+"prices" are per month and before tax, "vat_percent" is added on top. A plan
+is looked up under the name the server shows ("Ultra") and under its tier
+("Max 20x"). A real invoice always wins over a price.
 """
 
+import calendar
 import json
 import re
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
-from . import paths
+from . import paths, plan_history
 
 # The newest invoice has no successor, so its span is unknown; a usual
 # billing month is assumed. The gap before it is no predictor, because
@@ -145,6 +158,70 @@ def plan_on(day, invoices):
     return _covering(day, ordered(invoices))[2]
 
 
+def _number(value):
+    ok = isinstance(value, (int, float)) and not isinstance(value, bool)
+    return float(value) if ok else None
+
+
+class Pricing:
+    """What a day without an invoice costs.
+
+    The monthly price of the plan in force on that day, with tax, spread over
+    the days of that month. Which plan was in force comes from the changes the
+    status line noted; before the first note it is the plan of the newest
+    invoice, because nothing says it changed since.
+    """
+
+    def __init__(self, prices=None, vat_percent=0.0, history=None):
+        self.prices = {}
+        for name, value in (prices or {}).items():
+            key, amount = canonical_plan(name), _number(value)
+            if key and amount and amount > 0:
+                self.prices[key] = amount
+        self.vat = vat_percent if 0 <= vat_percent < 100 else 0.0
+        self.history = sorted(
+            ((day, tuple(canonical_plan(n) for n in names if n)) for day, names in history or []),
+            key=lambda e: e[0])
+
+    def __bool__(self):
+        return bool(self.prices)
+
+    def _names_on(self, day, newest_plan):
+        """Names the plan on this day goes by, most specific first."""
+        known = [names for when, names in self.history if when <= day]
+        if known:
+            return known[-1]
+        if newest_plan:
+            return (newest_plan,)
+        return self.history[0][1] if self.history else ()
+
+    def fee(self, day, newest_plan=None):
+        """The fee of this day, or None when no price is known for its plan."""
+        for name in self._names_on(day, newest_plan):
+            if name in self.prices:
+                month = self.prices[name] * (1 + self.vat / 100)
+                return month / calendar.monthrange(day.year, day.month)[1]
+        return None
+
+
+def fee_for_day(day, invoices, pricing=None):
+    """(fee, from_price): the fee of this day and whether a price made it.
+
+    A day an invoice covers costs what the invoice says. Only days after the
+    newest invoice's span fall back to the plan price. Without a price for the
+    plan, the newest invoice carries on as before.
+    """
+    merged = ordered(invoices)
+    if pricing and merged and day >= merged[-1][0] + timedelta(days=OPEN_SPAN_DAYS):
+        fee = pricing.fee(day, canonical_plan(merged[-1][2]))
+        if fee is not None:
+            return fee, True
+    amount, length, _ = _covering(day, merged)
+    if amount is None or not length:
+        return 0.0, False
+    return amount / length, False
+
+
 def spread(shares, fee):
     """Spread a daily fee. Returns (per project, unused rest)."""
     total = sum(v for v in (shares or {}).values() if isinstance(v, (int, float)))
@@ -171,8 +248,29 @@ def load(path=None, env=None):
     return [e for e in raw if isinstance(e, dict) and e.get("date")], currency
 
 
-def save(invoices, currency, path=None, env=None):
+def load_pricing(path=None, env=None):
+    """The price table of invoices.json plus the plan changes noted so far."""
     target = Path(path) if path else default_path(env)
-    content = {"currency": currency, "invoices": sorted(
-        invoices, key=lambda e: str(e.get("date")))}
+    try:
+        data = json.loads(target.read_text(encoding="utf-8-sig"))
+    except Exception:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    prices = data.get("prices") if isinstance(data.get("prices"), dict) else {}
+    history = plan_history.load(env=env)
+    return Pricing(prices, _number(data.get("vat_percent")) or 0.0, history)
+
+
+def save(invoices, currency, path=None, env=None):
+    """Writes the invoices. Prices and tax rate already in the file stay."""
+    target = Path(path) if path else default_path(env)
+    content = {"currency": currency}
+    try:
+        old = json.loads(target.read_text(encoding="utf-8-sig"))
+    except Exception:
+        old = None
+    if isinstance(old, dict):
+        content.update({k: old[k] for k in ("vat_percent", "prices") if k in old})
+    content["invoices"] = sorted(invoices, key=lambda e: str(e.get("date")))
     paths.write_atomic(target, json.dumps(content, indent=2, ensure_ascii=False) + "\n")

@@ -46,6 +46,10 @@ i18n.add({
                        "subscription share.",
                        "Nachträge stehen nicht in der Tabelle und tragen keinen Abo-Anteil."),
     "rep_other_machine": ("another machine", "anderem Rechner"),
+    "rep_from_prices": ("Of the fee, {amount} comes from plan prices, not from invoices: no "
+                        "invoice entered for those days yet.",
+                        "Davon stammen {amount} aus Planpreisen, nicht aus Rechnungen: für "
+                        "diese Tage ist noch keine eingetragen."),
     "rep_leverage": ("The API value is about {x} times the subscription fee that falls on "
                      "this work. An order of magnitude, not a conversion.",
                      "Der API-Wert ist rund das {x}-fache der Abogebühr, die auf diese "
@@ -221,6 +225,9 @@ def table(result, width=100, color=False, currency=None, lang="en"):
         lines.append("")
         lines.append(_q(i18n.t("rep_paid", lang, paid=_money(sub.get("paid"), currency, lang),
                                unused=_money(sub.get("unused"), currency, lang)), color))
+        if sub.get("from_prices"):
+            lines.append(_q(i18n.t("rep_from_prices", lang,
+                                   amount=_money(sub.get("from_prices"), currency, lang)), color))
         if sub.get("extra"):
             lines.append(_q(i18n.t("rep_extra", lang,
                                    extra=_money(sub.get("extra"), currency, lang),

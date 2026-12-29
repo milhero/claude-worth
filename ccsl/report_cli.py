@@ -144,6 +144,7 @@ class Run:
         self.ctx = rules_mod.Context(self.user_rules, roots=cfg.get("project_roots"),
                                      env=env, known_roots=attribution.known_roots(self.records))
         self.invoices, self.currency = inv.load(env=env)
+        self.pricing = inv.load_pricing(env=env)
         if self.invoices and not self.currency:
             # Shown as "?" rather than guessed; the self-check says why.
             self.currency = "?"
@@ -158,7 +159,8 @@ class Run:
                 self.records, self.ctx, self.user_rules, self.start, self.invoices,
                 self.rates, self.cfg, path=backfill.frozen_path(self.env), refreeze=refreeze)
         result = attribution.evaluate(self.records, self.ctx, self.invoices, start=start,
-                                      end=end, backfill_days=backfill_days, rates=self.rates)
+                                      end=end, backfill_days=backfill_days, rates=self.rates,
+                                      pricing=self.pricing)
         result["daily_rates"] = self.rates
         result["backfill"] = meta
         if start:
