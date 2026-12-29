@@ -1,0 +1,281 @@
+"""Keep the computer awake while there is work, and go on at a set time.
+
+A session that ran into its usage limit can only go on after the reset if the
+computer is awake then. So two things are kept here:
+
+* Booked times. One small file per session says when it goes on and with which
+  words. The mod inside the session (hooks/register.tsx) hands them in when the
+  time has come; taking a booking removes it, so it is used once.
+* A single background process. It holds the computer awake while a session is
+  at work or a time is booked, and ends by itself when neither is left. Only
+  the system is held, the screen may go dark.
+
+Windows: the process asks for the system to stay on and also sets a timer that
+wakes a computer someone put to sleep by hand. Neither needs admin rights.
+macOS: caffeinate holds the system. Waking a sleeping Mac at a set time needs
+root there, so it is held until then instead. A closed lid still wins.
+
+On battery only work in progress counts: a night of waiting would empty it.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from . import locks, paths, processes, session_project, sources
+
+CHECK_EVERY = 15
+# Between two answers a session is idle for a moment; do not let go at once.
+LET_GO_AFTER = 90
+# After its time a booking has this long to be picked up while held awake.
+PICK_UP = 600
+# A booking nobody came for, its session being closed, is dropped after a day.
+FORGET_AFTER = 86400
+# The server's reset is a round minute; ask a little later. Several sessions
+# do not all start in the same second.
+AFTER_RESET, SPREAD = 60, 60
+FULL = 99
+
+
+# --- Booked times --------------------------------------------------------------
+
+def bookings_dir(env=None):
+    return paths.data_file("wakes", env)
+
+
+def _booking(session, env=None):
+    return bookings_dir(env) / session_project.state_path(session, env).name
+
+
+def _load(path):
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) and isinstance(data["at"], (int, float)) else None
+    except Exception:
+        return None
+
+
+def book(session, at, text, env=None):
+    paths.write_atomic(_booking(session, env), json.dumps(
+        {"session": session, "at": at, "text": text}, ensure_ascii=False))
+
+
+def booked(session, env=None):
+    return _load(_booking(session, env))
+
+
+def cancel(session, env=None):
+    try:
+        _booking(session, env).unlink()
+        return True
+    except OSError:
+        return False
+
+
+def take(session, now=None, env=None):
+    """The booking whose time has come, removed so nobody takes it twice."""
+    path, found = _booking(session, env), booked(session, env)
+    if not found or found["at"] > (now or time.time()):
+        return None
+    mine = path.with_name(path.name + ".{}".format(os.getpid()))
+    try:
+        os.replace(str(path), str(mine))
+        mine.unlink()
+    except OSError:
+        return None
+    return found
+
+
+def all_booked(now=None, env=None):
+    """The times still worth waiting for."""
+    now, times = now or time.time(), []
+    for path in bookings_dir(env).glob("*.json"):
+        found = _load(path)
+        if found is None:
+            continue
+        if found["at"] < now - FORGET_AFTER:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+        elif found["at"] >= now - PICK_UP:
+            times.append(found["at"])
+    return sorted(times)
+
+
+def after_reset(windows, now=None, spread=0):
+    """When work can go on: just after the last full window resets, or None."""
+    now, times = now or time.time(), []
+    for w in windows:
+        when = sources._from_iso(w.get("resets_at"))
+        if w.get("percent", 0) >= FULL and when and when.timestamp() > now:
+            times.append(when.timestamp())
+    return max(times) + AFTER_RESET + spread % SPREAD if times else None
+
+
+def parse_time(text, now=None):
+    """Seconds since the epoch from "3 min", "2 h", "2 Stunden" or "07:05"."""
+    now, text = now or time.time(), str(text or "").strip().lower()
+    span = re.match(r"^(?:in\s+)?(\d{1,4})\s*(m|h|s)[a-z]*\.?$", text)
+    if span:
+        return now + int(span.group(1)) * {"m": 60, "h": 3600, "s": 3600}[span.group(2)]
+    clock = re.match(r"^(?:um\s+|at\s+)?(\d{1,2})[:.](\d{2})(?:\s*uhr)?$", text)
+    if not clock or int(clock.group(1)) > 23 or int(clock.group(2)) > 59:
+        return None
+    here = datetime.fromtimestamp(now).astimezone()
+    then = here.replace(hour=int(clock.group(1)), minute=int(clock.group(2)),
+                        second=0, microsecond=0)
+    return (then if then > here else then + timedelta(days=1)).timestamp()
+
+
+# --- Holding the computer awake ---------------------------------------------------
+
+class Windows:
+    CONTINUOUS, SYSTEM = 0x80000000, 0x00000001
+
+    def __init__(self):
+        import ctypes
+        from ctypes import wintypes
+        self.ctypes = ctypes
+        self.kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        self.kernel.SetThreadExecutionState.argtypes = (wintypes.DWORD,)
+        self.kernel.SetThreadExecutionState.restype = wintypes.DWORD
+        self.kernel.CreateWaitableTimerW.argtypes = (wintypes.LPVOID, wintypes.BOOL,
+                                                     wintypes.LPCWSTR)
+        self.kernel.CreateWaitableTimerW.restype = wintypes.HANDLE
+        self.kernel.SetWaitableTimer.argtypes = (
+            wintypes.HANDLE, ctypes.POINTER(ctypes.c_longlong), wintypes.LONG,
+            wintypes.LPVOID, wintypes.LPVOID, wintypes.BOOL)
+        self.kernel.CancelWaitableTimer.argtypes = (wintypes.HANDLE,)
+        self.alarm = None
+
+    def hold(self, on):
+        # The system forgets this by itself when the process ends.
+        return bool(self.kernel.SetThreadExecutionState(
+            self.CONTINUOUS | (self.SYSTEM if on else 0)))
+
+    def wake_at(self, at):
+        """Set or clear the timer that ends a sleep. True if the system agrees."""
+        if self.alarm is None:
+            self.alarm = self.kernel.CreateWaitableTimerW(None, True, None)
+        if at is None:
+            return bool(self.kernel.CancelWaitableTimer(self.alarm))
+        # Absolute time, counted from 1601 in units of 100 ns: a span would
+        # stand still while the computer sleeps.
+        due = self.ctypes.c_longlong(int((at + 11644473600) * 10_000_000))
+        self.ctypes.set_last_error(0)
+        done = self.kernel.SetWaitableTimer(self.alarm, self.ctypes.byref(due), 0,
+                                            None, None, True)
+        return bool(done) and self.ctypes.get_last_error() != 50  # not supported
+
+    def on_battery(self):
+        status = (self.ctypes.c_ubyte * 12)()
+        return bool(self.kernel.GetSystemPowerStatus(status)) and status[0] == 0
+
+
+class Mac:
+    def __init__(self):
+        self.child = None
+
+    def hold(self, on):
+        running = self.child is not None and self.child.poll() is None
+        if on and not running:
+            # -w: caffeinate ends with this process, however that ends.
+            self.child = subprocess.Popen(
+                ["/usr/bin/caffeinate", "-i", "-w", str(os.getpid())],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        elif not on and running:
+            self.child.terminate()
+            self.child.wait(timeout=5)
+        return True
+
+    def wake_at(self, at):
+        return at is None
+
+    def on_battery(self):
+        try:
+            out = subprocess.run(["/usr/bin/pmset", "-g", "batt"], capture_output=True,
+                                 text=True, timeout=5).stdout
+        except Exception:
+            return False
+        return "'Battery Power'" in out
+
+
+def system():
+    """The way this system is held awake, or None where there is none."""
+    if sys.platform == "win32":
+        return Windows()
+    return Mac() if sys.platform == "darwin" else None
+
+
+def wanted(working, times, battery):
+    """Whether the computer has to stay awake now."""
+    return bool(working or (times and not battery))
+
+
+def status_path(env=None):
+    return paths.data_file("awake.json", env)
+
+
+def run(keep_going, env=None, machine=None, clock=time.time, sleep=time.sleep):
+    """The background process: hold while needed, then end. One per computer.
+
+    keep_going is a function, so a changed setting counts at once.
+    """
+    machine = machine or system()
+    if machine is None:
+        return 0
+    handle = locks.acquire(paths.data_file("awake.lock", env))
+    if handle is None:
+        return 0
+    needed_at, held, alarm = clock(), None, None
+    try:
+        while True:
+            now = clock()
+            times = all_booked(now, env)
+            working = keep_going() and bool(processes.busy_sessions(env))
+            if working or times:
+                needed_at = now
+            hold = wanted(working, times, machine.on_battery()) or \
+                (bool(held) and now - needed_at < LET_GO_AFTER)
+            upcoming = next((t for t in times if t > now), None)
+            if hold != held or upcoming != alarm:
+                machine.hold(hold)
+                rings = machine.wake_at(upcoming - 30 if upcoming else None)
+                held, alarm = hold, upcoming
+                _note({"pid": os.getpid(), "holding": hold, "working": working,
+                       "next": upcoming, "wakes_from_sleep": bool(upcoming and rings)}, env)
+            if not times and not working and now - needed_at >= LET_GO_AFTER:
+                return 0
+            sleep(CHECK_EVERY)
+    finally:
+        machine.hold(False)
+        _note({"pid": None, "holding": False}, env)
+        locks.release(handle)
+
+
+def _note(what, env=None):
+    try:
+        paths.write_atomic(status_path(env), json.dumps(what))
+    except OSError:
+        pass
+
+
+def running(env=None):
+    """Whether the background process holds its lock right now."""
+    handle = locks.acquire(paths.data_file("awake.lock", env))
+    locks.release(handle)
+    return handle is None
+
+
+def spawn(python=None, script=None):
+    """Start the background process detached. Never raises."""
+    from . import refresh
+    refresh.detach([str(python or sys.executable),
+                    str(script or Path(__file__).resolve().parent.parent / "statusline.py"),
+                    "--awake"])
