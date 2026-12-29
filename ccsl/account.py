@@ -11,6 +11,7 @@ makes the right plan visible with the next redraw, without a lookup.
 
 import hashlib
 import json
+import os
 
 from . import cache, paths, sources
 
@@ -37,15 +38,39 @@ def _noted_login(env=None):
     return block if isinstance(block, dict) else {}
 
 
+def hosted(env=None):
+    """The login a host such as the desktop app gave this session, or None.
+
+    The app has a login of its own and names it in the environment. The
+    credentials file belongs to the terminal and may hold another account.
+    """
+    env = os.environ if env is None else env
+    return _fingerprint(_login_ids({
+        "organizationUuid": env.get("CLAUDE_CODE_ORGANIZATION_UUID"),
+        "accountUuid": env.get("CLAUDE_CODE_ACCOUNT_UUID")}))
+
+
+def _stored(env=None):
+    """The login whose token lies on this machine."""
+    held = _login_ids(sources._oauth(paths.credentials_file(env), keychain=False))
+    return _fingerprint(held or _login_ids(_noted_login(env)))
+
+
 def identity(env=None):
     """A fingerprint of the active login, or None when there is none.
 
-    The credentials file decides. Older versions keep no ids there, and on
-    macOS the login sits in the keychain, which is too slow to ask on every
-    redraw; the global config names the same login.
+    The host decides, then the credentials file. Older versions keep no ids
+    there, and on macOS the login sits in the keychain, which is too slow to
+    ask on every redraw; the global config names the same login.
     """
-    held = _login_ids(sources._oauth(paths.credentials_file(env), keychain=False))
-    return _fingerprint(held or _login_ids(_noted_login(env)))
+    return hosted(env) or _stored(env)
+
+
+def token_fits(env=None):
+    """Whether the stored token belongs to the active login. Asking with
+    another one's token would show that account's plan and limits."""
+    host = hosted(env)
+    return host is None or host == _stored(env)
 
 
 def profile(env=None):
