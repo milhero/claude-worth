@@ -56,8 +56,10 @@ class FakeSsh:
         self.calls.append((args, kw))
         if self.code is not None:
             return subprocess.CompletedProcess(args, self.code)
-        command = args[-1].replace("python3", shlex.quote(sys.executable), 1)
-        return subprocess.run(command, shell=True, cwd=self.home,
+        # Split like the shell over there does. The shell here may be cmd.exe,
+        # which knows no single quotes.
+        command = [sys.executable] + shlex.split(args[-1])[1:]
+        return subprocess.run(command, cwd=str(self.home),
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
